@@ -49,7 +49,8 @@ export const DAYS: Day[] = [
   {
     id: 'mon',
     name: 'الاثنين',
-    title: 'صدر',
+    title: 'صدر وكتف',
+    word: 'صدر',
     slots: [
       {
         id: 'chest-flat',
@@ -89,18 +90,26 @@ export const DAYS: Day[] = [
         name: 'تفتيح',
         moves: { machine: one('machine-pec-fly', 'جهاز'), free: one('dumbbell-chest-fly', 'دمبل') },
       },
+      {
+        id: 'shoulder-press',
+        name: 'ضغط كتف',
+        moves: { machine: one('selectorized-overhead-press-machine', 'جهاز'), free: one('dumbbell-seated-overhead-press', 'دمبل، جالس') },
+      },
     ],
   },
   { id: 'tue', name: 'الثلاثاء', title: '', slots: [] },
   {
     id: 'wed',
     name: 'الأربعاء',
-    title: 'ظهر',
+    title: 'ظهر وبطن',
+    word: 'ظهر',
     slots: [
       { id: 'pulldown', name: 'لات بول داون', moves: one('lat-pulldown', 'كيبل') },
       { id: 't-bar', name: 'تي بار', moves: one('machine-plate-loaded-t-bar-row', 'جهاز') },
       { id: 'cable-row', name: 'سحب أفقي ضيق', moves: one('machine-seated-cable-row', 'كيبل') },
       { id: 'lower-back', name: 'ظهر سفلي', moves: one('machine-45-degree-back-extension', 'كرسي مائل') },
+      { id: 'shrug', name: 'ترابيس', moves: one('dumbbell-shrug', 'دمبل، شراق') },
+      { id: 'knee-raise', name: 'بطن', moves: one('captains-chair-knee-raise', 'كرسي معلّق، رفع الركب') },
     ],
   },
   {
@@ -171,6 +180,7 @@ export const MUSCLES: Record<string, string> = {
   Traps: 'الترابيس',
   'Lower Back': 'أسفل الظهر',
   Core: 'البطن',
+  'Hip Flexors': 'أعلى الفخذ',
   Obliques: 'الخواصر',
 }
 

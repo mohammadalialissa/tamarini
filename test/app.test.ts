@@ -11,7 +11,7 @@ const at = (y: number, m: number, d: number, h = 18, min = 0) => new Date(y, m -
 
 test('the plan has the days the user wrote, Sunday first', () => {
   assert.deepEqual(DAYS.map((d) => [d.name, d.slots.length]), [
-    ['الأحد', 8], ['الاثنين', 4], ['الثلاثاء', 0], ['الأربعاء', 4], ['الخميس', 8], ['الجمعة', 0], ['السبت', 0],
+    ['الأحد', 8], ['الاثنين', 5], ['الثلاثاء', 0], ['الأربعاء', 6], ['الخميس', 8], ['الجمعة', 0], ['السبت', 0],
   ])
   assert.deepEqual(DAYS.filter(alternates).map((d) => d.id), ['mon', 'thu'])
   const ids = DAYS.flatMap((d) => d.slots.map((s) => s.id))
