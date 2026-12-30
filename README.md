@@ -1,0 +1,9 @@
+# تماريني
+
+تطبيق ويب للآيفون يعرض جدول التمارين مع مجسم ثلاثي الأبعاد، ويسجل الأوزان والتكرارات وقياسات InBody على الجوال.
+
+- الجدول في `src/plan.ts`. بعد تغييره شغّل `npm run data` لتنزيل الحركات الجديدة، ثم `node --experimental-strip-types scripts/images.mjs` لرسم صورها (يحتاج Playwright).
+- `npm install` ثم `npm test` ثم `npm run build`. الناتج في `dist/`، ملفات ثابتة تعمل من أي مسار على HTTPS.
+- السجل في localStorage على الجهاز، ولا يُرسل لأي مكان.
+- ورقة InBody تُقرأ داخل المتصفح بمحرك Tesseract (ملفاته في `ocr/`)، والأرقام تُستخرج في `src/inbody.ts`. الصورة لا تُرسل ولا تُحفظ.
+- `src/player` من [talktofit-3d-exercises](https://github.com/cihataykas/talktofit-3d-exercises)، مع تغيير الإضاءة وشدة تلوين العضلات في `index.ts`. الرخص في `licenses/`.

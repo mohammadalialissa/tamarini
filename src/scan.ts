@@ -1,0 +1,98 @@
+import type { Worker } from 'tesseract.js'
+import { found, readSheet, type Reading, type Word } from './inbody.ts'
+
+/** عنصر الصورة يفتح كل الصيغ اللي يعرفها الجوال، ويعدل اتجاهها. */
+async function decode(file: Blob) {
+  const image = new Image()
+  image.src = URL.createObjectURL(file)
+  try {
+    await image.decode()
+  } finally {
+    URL.revokeObjectURL(image.src)
+  }
+  return image
+}
+
+/** صورة رمادية بإضاءة متساوية. الظل على الورقة أكثر ما يُفشل القراءة. */
+async function prepare(file: Blob) {
+  const image = await decode(file)
+  const long = Math.max(image.naturalWidth, image.naturalHeight)
+  const scale = Math.min(2600, Math.max(2200, long)) / long
+  const canvas = document.createElement('canvas')
+  const [W, H] = [(canvas.width = Math.round(image.naturalWidth * scale)), (canvas.height = Math.round(image.naturalHeight * scale))]
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(image, 0, 0, W, H)
+  const pixels = ctx.getImageData(0, 0, W, H)
+  const { data } = pixels
+  const gray = new Uint8Array(W * H)
+  for (let i = 0; i < gray.length; i++) gray[i] = (data[4 * i] * 77 + data[4 * i + 1] * 150 + data[4 * i + 2] * 29) >> 8
+  // لون الورق في كل مربع هو أفتح ما فيه تقريبا.
+  const cell = 40
+  const [gw, gh] = [Math.ceil(W / cell) + 1, Math.ceil(H / cell) + 1]
+  const paper = new Float32Array(gw * gh)
+  for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+    const count = new Uint32Array(256)
+    let n = 0
+    for (let y = Math.max(0, (gy - 1) * cell); y < Math.min(H, (gy + 1) * cell); y += 3) for (let x = Math.max(0, (gx - 1) * cell); x < Math.min(W, (gx + 1) * cell); x += 3) {
+      count[gray[y * W + x]]++
+      n++
+    }
+    let left = n * 0.12
+    let v = 255
+    while (v > 40 && (left -= count[v]) > 0) v--
+    paper[gy * gw + gx] = v
+  }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const [fx, fy] = [x / cell, y / cell]
+    const [ix, iy] = [Math.floor(fx), Math.floor(fy)]
+    const [ax, ay] = [fx - ix, fy - iy]
+    const at = iy * gw + ix
+    const white = (paper[at] * (1 - ax) + paper[at + 1] * ax) * (1 - ay) + ((paper[at + gw] ?? paper[at]) * (1 - ax) + (paper[at + gw + 1] ?? paper[at]) * ax) * ay
+    const v = Math.max(0, Math.min(255, ((gray[y * W + x] / white - 0.35) / 0.6) * 255))
+    const i = 4 * (y * W + x)
+    data[i] = data[i + 1] = data[i + 2] = v
+  }
+  ctx.putImageData(pixels, 0, 0)
+  return canvas
+}
+
+async function words(worker: Worker, canvas: HTMLCanvasElement): Promise<Word[]> {
+  const { data } = await worker.recognize(canvas, { rotateAuto: true }, { blocks: true, text: false })
+  return (data.blocks ?? []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines.flatMap((l) => l.words))).map(({ text, bbox }) => ({ text, ...bbox }))
+}
+
+/** يقرأ الورقة داخل الجوال. الصورة لا تُرسل ولا تُحفظ. */
+export async function scan(file: Blob, step: (percent: number) => void): Promise<Reading> {
+  const { default: Tesseract } = await import('tesseract.js')
+  const base = new URL('data/ocr/', document.baseURI).href
+  let offset = 0
+  const open = (lang: string) =>
+    Tesseract.createWorker(lang, 1, {
+      workerPath: `${base}worker.min.js`, workerBlobURL: false,
+      corePath: `${base}tesseract-core-simd-lstm.wasm.js`, langPath: base.replace(/\/$/, ''), cacheMethod: 'none',
+      logger: (m) => { if (m.status === 'recognizing text') step(Math.round(offset + 45 * m.progress)) },
+    })
+  const canvas = await prepare(file)
+  const mode = { tessedit_pageseg_mode: Tesseract.PSM.SPARSE_TEXT, user_defined_dpi: '250' }
+  step(4)
+  let worker = await open('eng')
+  try {
+    await worker.setParameters(mode)
+    const english = await words(worker, canvas)
+    const first = readSheet(english)
+    if (['w', 'm', 'f'].every((id) => id in first.values)) return first
+    // الورقة عربية: المسميات من القراءة العربية، والأرقام من الاثنتين.
+    await worker.terminate()
+    offset = 50
+    worker = await open('ara')
+    await worker.setParameters(mode)
+    const arabic = await words(worker, canvas)
+    const second = readSheet(arabic, english)
+    second.date ??= first.date
+    return found(second) > found(first) ? second : first
+  } finally {
+    await worker.terminate()
+    canvas.width = canvas.height = 0
+  }
+}
