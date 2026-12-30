@@ -74,8 +74,10 @@ async function olderCaches() {
 export async function register() {
   if (!('serviceWorker' in navigator)) return
   try {
-    await navigator.serviceWorker.register('sw.js')
+    const registration = await navigator.serviceWorker.register('sw.js')
     if (installed()) await navigator.storage?.persist?.()
+    // المتصفح يتأخر أحيانا في ملاحظة التحديث، فنسأل عنه مع كل فتحة. بدون نت يفشل بصمت.
+    if (navigator.serviceWorker.controller) await registration.update().catch(() => {})
   } catch (error) {
     console.error(error)
   }
