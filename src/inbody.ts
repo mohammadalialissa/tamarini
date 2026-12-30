@@ -125,11 +125,41 @@ function markScales(list: Num[]) {
       const last = run.at(-1)
       // أرقام التدريج كلها بنفس حجم الخط.
       if (last && (n.value <= last.value || Math.abs(middle(n.at).h / middle(last.at).h - 1) > 0.35)) close()
+      else if (run.length > 1) {
+        // والمسافات بينها متقاربة، فرقم من العمود الثاني ليس منها.
+        const [before, now] = [middle(last!.at).x - middle(run.at(-2)!.at).x, middle(n.at).x - middle(last!.at).x]
+        if (now > 2.4 * before) close()
+        else if (run.length === 2 && before > 2.4 * now) run.shift()
+      }
       run.push(n)
     }
   }
   close()
   return list
+}
+
+/** بعض ملفات PDF تخزن كل حرف لحاله، والعربي مقلوبا. نجمع القطع الملتصقة لكلمات حسب أماكنها. */
+export function joinPieces(pieces: Word[]): Word[] {
+  const lines: Word[][] = []
+  for (const piece of [...pieces].sort((a, b) => a.y1 - b.y1)) {
+    const line = lines.at(-1)
+    if (line && Math.abs(line[0].y1 - piece.y1) < 0.3 * (piece.y1 - piece.y0)) line.push(piece)
+    else lines.push([piece])
+  }
+  const out: Word[] = []
+  for (const line of lines) {
+    let last: Word | undefined
+    for (const piece of line.sort((a, b) => a.x0 - b.x0)) {
+      const near = last && piece.x0 - last.x1 < 0.18 * (piece.y1 - piece.y0) && piece.x0 - last.x1 > -0.5 * (piece.y1 - piece.y0)
+      const mixed = last && ((isArabic(last.text) && /[a-z\d]/i.test(piece.text)) || (isArabic(piece.text) && /[a-z\d]/i.test(last.text)))
+      if (last && near && !mixed) {
+        last.text = isArabic(last.text + piece.text) ? piece.text + last.text : last.text + piece.text
+        last.x1 = Math.max(last.x1, piece.x1)
+        last.y0 = Math.min(last.y0, piece.y0)
+      } else out.push((last = { ...piece }))
+    }
+  }
+  return out
 }
 
 /** أسطر من مواقع الكلمات، لأن أعمدة الورقة تخلط أسطر القارئ. */
@@ -187,7 +217,7 @@ export function readSheet(words: Word[], numeric: Word[] = words): Reading {
   const width = Math.max(1, ...words.map((w) => w.x1)) - Math.min(...words.map((w) => w.x0), 0)
   const names = labels(lines)
   const seen = new Map<string, number>()
-  for (const n of all) seen.set(n.value.toFixed(2), (seen.get(n.value.toFixed(2)) ?? 0) + 1)
+  for (const n of all) if (!n.scale) seen.set(n.value.toFixed(2), (seen.get(n.value.toFixed(2)) ?? 0) + 1)
 
   const options = new Map<Metric, Candidate[]>()
   for (const info of METRICS) {
@@ -198,6 +228,8 @@ export function readSheet(words: Word[], numeric: Word[] = words): Reading {
       const beside = all.filter((n) => Math.abs(middle(n.at).y - from.y) < 0.8 * h)
       const old = markHistory(beside, label)
       for (const n of all) {
+        // نقاط الورقة ومستوى الدهون والسعرات ليس لها تدريج، فرقم التدريج هنا غلط أكيد.
+        if (n.scale && !info.digits) continue
         const at = middle(n.at)
         let { value } = n
         let cost = 0
@@ -218,7 +250,7 @@ export function readSheet(words: Word[], numeric: Word[] = words): Reading {
         if (old.has(n)) cost += 0.7
         if (info.id === 'score' && value === 100 && !n.outOf100) continue
         if (info.id === 'score') cost += n.outOf100 ? -0.6 : 0.3
-        cost -= 0.12 * Math.min(3, seen.get(n.value.toFixed(2))! - 1)
+        cost -= 0.12 * Math.min(3, Math.max(0, (seen.get(n.value.toFixed(2)) ?? 0) - 1))
         best.set(value, Math.min(best.get(value) ?? Infinity, cost))
       }
     }

@@ -217,7 +217,8 @@ input::placeholder { color: #5c5c66; opacity: 1; }
 .preview { border-radius: 24px; background: var(--card); overflow: clip; }
 .preview summary { display: flex; align-items: center; gap: 14px; padding: 12px; list-style: none; cursor: pointer; }
 .preview summary::-webkit-details-marker { display: none; }
-.preview summary img { width: 72px; height: 92px; border-radius: 14px; object-fit: cover; }
+.preview summary img, .page { flex: none !important; width: 72px; height: 92px; border-radius: 14px; object-fit: cover; }
+.page { background: var(--raised); }
 .preview summary > span { flex: 1; display: grid; gap: 4px; }
 .preview b { font-size: 18px; }
 .preview > img { width: 100%; }

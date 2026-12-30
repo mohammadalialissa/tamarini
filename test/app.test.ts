@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { DAYS, MUSCLES, allMoves, alternates, movesOf } from '../src/plan.ts'
-import { readSheet } from '../src/inbody.ts'
+import { joinPieces, readSheet } from '../src/inbody.ts'
 import * as store from '../src/store.ts'
 
 const data = new URL('../data/', import.meta.url)
@@ -141,4 +141,10 @@ test('reads InBody numbers past the scale, the normal range, the target and the 
   const { values, date } = readSheet(page)
   assert.deepEqual(values, { w: 72.1, m: 32.4, f: 20.4, fm: 14.7, score: 74, vf: 6, bmr: 1610, bmi: 23.5, water: 42.1, protein: 11.4, mineral: 3.89 })
   assert.equal(date, '2026-12-15')
+})
+
+test('joins letters that a PDF stores one by one, Arabic from right to left', () => {
+  const at = (text: string, x0: number, x1: number) => ({ text, x0, x1, y0: 0, y1: 14 })
+  const letters = [at('49', 0, 16), at('.3', 16, 28), at('ن', 60, 66), at('ز', 66, 72), at('و', 72, 80), at('ل', 80, 84), at('ا', 84, 88), at('ه', 95, 100), at('ذ', 100, 106)]
+  assert.deepEqual(joinPieces(letters).map((w) => w.text), ['49.3', 'الوزن', 'ذه'])
 })

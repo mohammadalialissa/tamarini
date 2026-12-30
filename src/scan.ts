@@ -62,8 +62,39 @@ async function words(worker: Worker, canvas: HTMLCanvasElement): Promise<Word[]>
   return (data.blocks ?? []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines.flatMap((l) => l.words))).map(({ text, bbox }) => ({ text, ...bbox }))
 }
 
-/** يقرأ الورقة داخل الجوال. الصورة لا تُرسل ولا تُحفظ. */
-export async function scan(file: Blob, step: (percent: number) => void): Promise<Reading> {
+const complete = (r: Reading) => ['w', 'm', 'f'].every((id) => id in r.values)
+
+/** يقرأ الورقة داخل الجوال، صورة أو PDF. لا تُرسل ولا تُحفظ. */
+export async function scan(file: Blob, step: (percent: number) => void, show: (page: Blob) => void): Promise<Reading> {
+  if (!(await file.slice(0, 1024).text()).includes('%PDF-')) {
+    show(file)
+    return scanImage(file, step)
+  }
+  const { openPdf } = await import('./pdf.ts')
+  const { pages, close } = await openPdf(file)
+  try {
+    // الأرقام المكتوبة كنص أدق من قراءة الصورة.
+    const written = pages.map((page) => ({ page, reading: readSheet(page.words) })).sort((a, b) => found(b.reading) - found(a.reading))
+    const { page, reading } = written[0]
+    if (complete(reading)) {
+      await page.picture().then(show, (error) => console.warn(error))
+      return reading
+    }
+    let best = reading
+    for (const { page } of written.slice(0, 2)) {
+      const picture = await page.picture()
+      show(picture)
+      const read = await scanImage(picture, step)
+      if (found(read) > found(best)) best = read
+      if (complete(best)) break
+    }
+    return best
+  } finally {
+    void close()
+  }
+}
+
+async function scanImage(file: Blob, step: (percent: number) => void): Promise<Reading> {
   const { default: Tesseract } = await import('tesseract.js')
   const base = new URL('data/ocr/', document.baseURI).href
   let offset = 0
@@ -81,7 +112,7 @@ export async function scan(file: Blob, step: (percent: number) => void): Promise
     await worker.setParameters(mode)
     const english = await words(worker, canvas)
     const first = readSheet(english)
-    if (['w', 'm', 'f'].every((id) => id in first.values)) return first
+    if (complete(first)) return first
     // الورقة عربية: المسميات من القراءة العربية، والأرقام من الاثنتين.
     await worker.terminate()
     offset = 50

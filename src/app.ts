@@ -19,7 +19,7 @@ let draft: { move: string; w: string; r: string } | null = null
 let allSessions = false
 let muscle = 0
 let shownMetric: Metric = 'm'
-interface Sheet { photo: string; reading: Reading | null; percent: number; failed: boolean }
+interface Sheet { photo: string; reading: Reading | null; percent: number; failed: '' | 'locked' | 'unreadable' }
 let sheet: Sheet | null = null
 
 const format = (options: Intl.DateTimeFormatOptions) => {
@@ -644,17 +644,17 @@ function bodyPage(date?: string): Node[] {
     inputs.get(id)!.parentElement!.classList.toggle('unsure', on)
   }
   const photo = h('div', { class: 'photo' })
-  const pick = h('input', { type: 'file', accept: 'image/*', id: 'sheet', class: 'hidden-file', onchange: () => void readPhoto() })
+  const pick = h('input', { type: 'file', accept: 'image/*,application/pdf,.pdf', id: 'sheet', class: 'hidden-file', onchange: () => void readPhoto() })
   const showPhoto = () => {
     if (!sheet) {
-      photo.replaceChildren(h('label', { for: 'sheet', class: 'drop' }, icon('plus', 30), h('b', {}, 'صوّر الورقة أو اختر صورتها'), h('span', { class: 'soft' }, 'عربي أو إنجليزي. الصورة ما تطلع من جوالك.')))
+      photo.replaceChildren(h('label', { for: 'sheet', class: 'drop' }, icon('plus', 30), h('b', {}, 'صوّر الورقة أو اخترها'), h('span', { class: 'soft' }, 'صورة أو PDF، عربي أو إنجليزي. ما تطلع من جوالك.')))
       return
     }
     const { reading, percent, failed } = sheet
     const n = reading ? Object.keys(reading.values).length : 0
     photo.replaceChildren(
-      h('details', { class: 'preview' }, h('summary', {}, h('img', { src: sheet.photo, alt: 'ورقة الإن بدي' }), h('span', {}, h('b', {}, failed ? 'ما قدرت أقرأ الورقة' : !reading ? 'يقرأ الورقة' : n ? `قرأت ${counted(n, 'رقم', 'رقمين', 'أرقام')}` : 'ما لقيت أرقام'), h('span', { class: 'soft' }, failed || (reading && !n) ? 'صوّرها من فوق بإضاءة واضحة، أو اكتب الأرقام تحت.' : !reading ? h('progress', { max: 100, value: percent }) : 'اضغط لتكبير الصورة، وراجع الأرقام قبل الحفظ.'))), h('img', { src: sheet.photo, alt: '' })),
-      h('label', { for: 'sheet', class: 'link' }, 'صورة ثانية'),
+      h('details', { class: 'preview' }, h('summary', {}, sheet.photo ? h('img', { src: sheet.photo, alt: 'ورقة الإن بدي' }) : h('span', { class: 'page' }), h('span', {}, h('b', {}, failed === 'locked' ? 'الملف مقفول بكلمة سر' : failed ? 'ما قدرت أقرأ الورقة' : !reading ? 'يقرأ الورقة' : n ? `قرأت ${counted(n, 'رقم', 'رقمين', 'أرقام')}` : 'ما لقيت أرقام'), h('span', { class: 'soft' }, failed === 'locked' ? 'افتحه بكلمة السر، وخذ له لقطة شاشة، ثم اخترها هنا.' : failed || (reading && !n) ? 'صوّرها من فوق بإضاءة واضحة، أو اكتب الأرقام تحت.' : !reading ? h('progress', { max: 100, value: percent }) : 'اضغط لتكبير الورقة، وراجع الأرقام قبل الحفظ.'))), sheet.photo && h('img', { src: sheet.photo, alt: '' })),
+      h('label', { for: 'sheet', class: 'link' }, 'ورقة ثانية'),
     )
   }
   const readPhoto = async () => {
@@ -662,7 +662,7 @@ function bodyPage(date?: string): Node[] {
     pick.value = ''
     if (!file) return
     if (sheet) URL.revokeObjectURL(sheet.photo)
-    const mine: Sheet = { photo: URL.createObjectURL(file), reading: null, percent: 0, failed: false }
+    const mine: Sheet = { photo: '', reading: null, percent: 0, failed: '' }
     sheet = mine
     showPhoto()
     try {
@@ -671,6 +671,11 @@ function bodyPage(date?: string): Node[] {
         mine.percent = percent
         const bar = photo.querySelector('progress')
         if (bar && sheet === mine) bar.value = percent
+      }, (page) => {
+        if (sheet !== mine) return
+        URL.revokeObjectURL(mine.photo)
+        mine.photo = URL.createObjectURL(page)
+        showPhoto()
       })
       if (sheet !== mine) return
       mine.reading = reading
@@ -683,7 +688,7 @@ function bodyPage(date?: string): Node[] {
       if (METRICS.slice(3).some((m) => reading.values[m.id] !== undefined)) more.open = true
     } catch (error) {
       console.error(error)
-      mine.failed = true
+      mine.failed = (error as Error).name === 'PasswordException' ? 'locked' : 'unreadable'
     }
     if (sheet === mine) showPhoto()
   }
@@ -754,12 +759,13 @@ function settingsPage(): Node[] {
       'section',
       { class: 'card' },
       h('h2', {}, 'المصادر'),
-      h('p', { class: 'soft' }, 'الحركات والمجسم من مشروع TalktoFit 3D Exercises، والأجهزة من gym3d، والعرض بمكتبة three.js، وقراءة الورقة بمحرك Tesseract، والخط Alexandria.'),
+      h('p', { class: 'soft' }, 'الحركات والمجسم من مشروع TalktoFit 3D Exercises، والأجهزة من gym3d، والعرض بمكتبة three.js، وقراءة الورقة بمحرك Tesseract ومكتبة PDF.js، والخط Alexandria.'),
       ...[
         ['talktofit-3d-exercises', 'رخصة TalktoFit 3D Exercises'],
         ['gym3d', 'رخصة gym3d'],
         ['three', 'رخصة three.js'],
         ['tesseract', 'رخصة Tesseract'],
+        ['pdfjs', 'رخصة PDF.js'],
         ['alexandria', 'رخصة خط Alexandria'],
       ].map(([file, label]) => license(file, label)),
     ),

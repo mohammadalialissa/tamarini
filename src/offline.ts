@@ -25,14 +25,17 @@ export async function download(changed: () => void) {
     const list = 'data/files.json'
     const response = (await cache.match(list)) ?? (await fetch(list))
     if (!response.ok) throw new Error(String(response.status))
-    const files: string[] = await response.clone().json()
+    const wanted: Record<string, string> = await response.clone().json()
+    const files = Object.keys(wanted)
     const have = new Set((await cache.keys()).map((r) => r.url))
     const missing = files.map((f) => `data/${f}`).filter((f) => !have.has(new URL(f, location.href).href))
+    const before = await olderCaches()
     let done = files.length - missing.length
     if (missing.length) report('loading', Math.floor((100 * done) / files.length))
     const worker = async () => {
       for (let file = missing.pop(); file; file = missing.pop()) {
-        const answer = await fetch(file)
+        const kept = await before.find((c) => c.same(file, wanted))?.cache.match(file)
+        const answer = kept ?? (await fetch(file))
         if (!answer.ok) throw new Error(`${answer.status} ${file}`)
         await cache.put(file, answer)
         report('loading', Math.floor((100 * ++done) / files.length))
@@ -41,6 +44,7 @@ export async function download(changed: () => void) {
     await Promise.all([worker(), worker(), worker(), worker()])
     // القائمة تُحفظ آخر شيء.
     await cache.put(list, response)
+    await Promise.all(before.map((c) => caches.delete(c.name)))
     report('ready', 100)
   } catch (error) {
     console.error(error)
@@ -48,6 +52,23 @@ export async function download(changed: () => void) {
   } finally {
     running = false
   }
+}
+
+/** ملفات النسخة السابقة. ننقل منها ما لم يتغير، ثم تُحذف بعد اكتمال الجديدة. */
+async function olderCaches() {
+  const names = (await caches.keys()).filter((name) => name.startsWith('tamarini-data-') && name !== DATA_CACHE)
+  return Promise.all(
+    names.map(async (name) => {
+      const cache = await caches.open(name)
+      const list = await (await cache.match('data/files.json'))?.json()
+      // أول نسخة منشورة كانت قائمتها أسماء بلا بصمات، ولم يتغير بعدها أي ملف منها.
+      const same = (file: string, wanted: Record<string, string>) => {
+        const path = file.slice('data/'.length)
+        return Boolean(list) && (Array.isArray(list) || list[path] === wanted[path])
+      }
+      return { name, cache, same }
+    }),
+  )
 }
 
 export async function register() {

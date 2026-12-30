@@ -20,8 +20,9 @@ await cp('static', 'dist', { recursive: true })
 await cp('licenses', 'dist/licenses', { recursive: true })
 await cp('ocr', 'dist/data/ocr', { recursive: true })
 await Promise.all([...wanted, 'files.json'].map((f) => cp(`data/${f}`, `dist/data/${f}`)))
-// قائمة التنزيل للعمل بدون نت: الحركات ثم قارئ الورقة.
-await writeFile('dist/data/files.json', JSON.stringify([...wanted, ...reader]))
+// قائمة التنزيل للعمل بدون نت، وبصمة كل ملف حتى لا ينزّل التحديث إلا الجديد.
+const list = await Promise.all([...wanted, ...reader].map(async (f) => [f, await hash([`dist/data/${f}`])]))
+await writeFile('dist/data/files.json', JSON.stringify(Object.fromEntries(list)))
 
 const options = { bundle: true, minify: true, format: 'esm', target: 'safari16.4', legalComments: 'none' }
 await build({ ...options, entryPoints: { app: 'src/app.ts' }, outdir: 'dist', splitting: true, chunkNames: 'js/[name]-[hash]', define: { DATA_CACHE: JSON.stringify(DATA_CACHE) } })
