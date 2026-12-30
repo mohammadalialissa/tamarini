@@ -138,9 +138,25 @@ test('reads InBody numbers past the scale, the normal range, the target and the 
     line(60, 800, 'InBody Score'), line(90, 800, '74/100 Points'), line(180, 800, 'Target Weight 69.9 kg'), line(300, 800, 'Visceral Fat Level'), line(330, 800, 'Level 6'),
     line(420, 800, 'Basal Metabolic Rate 1610 kcal'), line(450, 800, 'Waist-Hip'), line(600, 10, 'Weight (kg) 75.3 74.0 72.1'), line(630, 10, 'SMM (kg) 31.9 32.1 32.4'), line(660, 10, 'PBF (%) 23.1 21.8 20.4'),
   ].flat()
-  const { values, date } = readSheet(page)
-  assert.deepEqual(values, { w: 72.1, m: 32.4, f: 20.4, fm: 14.7, score: 74, vf: 6, bmr: 1610, bmi: 23.5, water: 42.1, protein: 11.4, mineral: 3.89 })
+  const { values, unsure, date } = readSheet(page)
+  assert.deepEqual(values, { w: 72.1, m: 32.4, f: 20.4, fm: 14.7, ffm: 57.4, score: 74, vf: 6, bmr: 1610, bmi: 23.5, water: 42.1, protein: 11.4, mineral: 3.89 })
+  assert.deepEqual(unsure, ['ffm', 'vf', 'bmi'])
   assert.equal(date, '2026-12-15')
+})
+
+test('reads an Arabic sheet laid out left to right, even where a name is unreadable', () => {
+  const line = (y: number, x: number, text: string) => text.split(' ').map((t, i) => ({ text: t, x0: x + i * 60, x1: x + i * 60 + 50, y0: y, y1: y + 14 }))
+  const page = [
+    line(10, 10, 'xx 176cm 15.12.2026'),
+    line(60, 10, '(لتر) الجسم ماء إجمالي 45.0 (36.1~44.1)'), line(90, 10, 'xx xx 12.2 (9.7~11.9)'), line(120, 10, '(كجم) المعادن 4.21 (3.34~4.08)'),
+    line(150, 10, 'xx xx xx 18.2 (7.7~15.4)'), line(180, 10, '(كجم) الوزن 79.6 (54.5~73.7)'),
+    line(300, 10, 'SMM 70 80 90 100 110 34.7'), line(420, 10, 'xx 10.0 15.0 18.5 22.0 25.0 25.7'), line(450, 10, 'xx 0.0 5.0 10.0 15.0 20.0 22.9'),
+    line(600, 10, '(كجم) الوزن 82.1 80.9 79.6'), line(630, 10, 'SMM 33.8 34.2 34.7'), line(660, 10, 'xx xx 25.6 24.3 22.9'),
+    line(420, 800, 'xx xx 1696 kcal'), line(450, 800, 'xx xx 61.4'),
+  ].flat()
+  const { values, unsure } = readSheet(page)
+  assert.deepEqual(values, { w: 79.6, m: 34.7, f: 22.9, fm: 18.2, ffm: 61.4, bmr: 1696, bmi: 25.7, water: 45, protein: 12.2, mineral: 4.21 })
+  assert.deepEqual(unsure, ['bmi', 'water', 'protein', 'mineral'])
 })
 
 test('joins letters that a PDF stores one by one, Arabic from right to left', () => {

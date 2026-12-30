@@ -17,7 +17,7 @@ async function decode(file: Blob) {
 async function prepare(file: Blob) {
   const image = await decode(file)
   const long = Math.max(image.naturalWidth, image.naturalHeight)
-  const scale = Math.min(2600, Math.max(2200, long)) / long
+  const scale = Math.min(3400, Math.max(2200, long)) / long
   const canvas = document.createElement('canvas')
   const [W, H] = [(canvas.width = Math.round(image.naturalWidth * scale)), (canvas.height = Math.round(image.naturalHeight * scale))]
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!
@@ -63,6 +63,9 @@ async function words(worker: Worker, canvas: HTMLCanvasElement): Promise<Word[]>
 }
 
 const complete = (r: Reading) => ['w', 'm', 'f'].every((id) => id in r.values)
+/** الحسبة أكدت الأرقام الأساسية، فلا داعي لقراءة ثانية. */
+const certain = (r: Reading) => complete(r) && !r.unsure.includes('w') && !r.unsure.includes('f') && found(r) > 11
+const rank = (r: Reading) => 2 * found(r) - r.unsure.length
 
 /** يقرأ الورقة داخل الجوال، صورة أو PDF. لا تُرسل ولا تُحفظ. */
 export async function scan(file: Blob, step: (percent: number) => void, show: (page: Blob) => void): Promise<Reading> {
@@ -74,7 +77,7 @@ export async function scan(file: Blob, step: (percent: number) => void, show: (p
   const { pages, close } = await openPdf(file)
   try {
     // الأرقام المكتوبة كنص أدق من قراءة الصورة.
-    const written = pages.map((page) => ({ page, reading: readSheet(page.words) })).sort((a, b) => found(b.reading) - found(a.reading))
+    const written = pages.map((page) => ({ page, reading: readSheet(page.words) })).sort((a, b) => rank(b.reading) - rank(a.reading))
     const { page, reading } = written[0]
     if (complete(reading)) {
       await page.picture().then(show, (error) => console.warn(error))
@@ -85,7 +88,7 @@ export async function scan(file: Blob, step: (percent: number) => void, show: (p
       const picture = await page.picture()
       show(picture)
       const read = await scanImage(picture, step)
-      if (found(read) > found(best)) best = read
+      if (rank(read) > rank(best)) best = read
       if (complete(best)) break
     }
     return best
@@ -112,16 +115,15 @@ async function scanImage(file: Blob, step: (percent: number) => void): Promise<R
     await worker.setParameters(mode)
     const english = await words(worker, canvas)
     const first = readSheet(english)
-    if (complete(first)) return first
-    // الورقة عربية: المسميات من القراءة العربية، والأرقام من الاثنتين.
+    if (certain(first)) return first
+    // قراءة ثانية بالعربي: المسميات العربية منها، والأرقام من الاثنتين.
     await worker.terminate()
     offset = 50
     worker = await open('ara')
     await worker.setParameters(mode)
     const arabic = await words(worker, canvas)
-    const second = readSheet(arabic, english)
-    second.date ??= first.date
-    return found(second) > found(first) ? second : first
+    const second = readSheet(english, arabic)
+    return rank(second) > rank(first) ? second : first
   } finally {
     await worker.terminate()
     canvas.width = canvas.height = 0

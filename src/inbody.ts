@@ -42,8 +42,8 @@ export interface Reading {
 
 const PHRASES: [Metric, string][] = [
   ['ffm', 'fat free mass'], ['ffm', 'الكتله الخاليه من الدهون'], ['ffm', 'كتله خاليه من الدهون'],
-  ['fm', 'body fat mass'], ['fm', 'كتله الدهون'], ['fm', 'كتله دهون الجسم'], ['fm', 'دهون الجسم كجم'],
-  ['f', 'percent body fat'], ['f', 'pbf'], ['f', 'نسبه الدهون'], ['f', 'نسبه دهون الجسم'], ['f', 'النسبه المئويه للدهون'],
+  ['fm', 'body fat mass'], ['fm', 'كتله الدهون'], ['fm', 'كتله دهون الجسم'], ['fm', 'دهون الجسم كجم'], ['fm', 'كتله الدهون بالجسم'],
+  ['f', 'percent body fat'], ['f', 'pbf'], ['f', 'نسبه الدهون'], ['f', 'نسبه دهون الجسم'], ['f', 'النسبه المئويه للدهون'], ['f', 'النسبه المئويه لدهون الجسم'],
   ['m', 'skeletal muscle mass'], ['m', 'smm'], ['m', 'كتله العضلات الهيكليه'], ['m', 'كتله العضل الهيكلي'], ['m', 'العضلات الهيكليه'],
   ['bmi', 'body mass index'], ['bmi', 'bmi'], ['bmi', 'مؤشر كتله الجسم'],
   ['score', 'inbody score'], ['score', 'fitness score'], ['score', 'نقاط inbody'], ['score', 'نقاط'], ['score', 'درجه inbody'], ['score', 'نتيجه inbody'],
@@ -52,11 +52,11 @@ const PHRASES: [Metric, string][] = [
   ['water', 'total body water'], ['water', 'اجمالي ماء الجسم'], ['water', 'اجمالي الماء'], ['water', 'مجموع ماء الجسم'], ['water', 'ماء الجسم'],
   ['protein', 'protein'], ['protein', 'البروتين'], ['protein', 'بروتين'],
   ['mineral', 'minerals'], ['mineral', 'المعادن'], ['mineral', 'الاملاح المعدنيه'], ['mineral', 'معادن'],
-  ['whr', 'waist hip ratio'], ['whr', 'نسبه الخصر'], ['whr', 'الخصر الي الورك'],
-  ['w', 'weight'], ['w', 'الوزن'],
+  ['whr', 'waist hip ratio'], ['whr', 'waisthip ratio'], ['whr', 'whr'], ['whr', 'نسبه الخصر الي الورك'], ['whr', 'نسبه الخصر للورك'], ['whr', 'نسبه الخصر'], ['whr', 'الخصر الي الورك'],
+  ['w', 'weight'], ['w', 'الوزن'], ['w', 'وزن'], ['w', 'وزن الجسم'],
 ]
 /** «الوزن المستهدف» و«التحكم بالوزن» ليست وزنك الحالي. */
-const NOT_WEIGHT = /^(target|ideal|control|loss|gain|المستهدف|المثالي|الهدف|التحكم|ضبط)$/
+const NOT_WEIGHT = ['target', 'ideal', 'control', 'loss', 'gain', 'المستهدف', 'المثالي', 'الهدف', 'التحكم', 'ضبط']
 
 export const clean = (text: string) =>
   text
@@ -81,34 +81,71 @@ const alike = (a: string, b: string) => a === b || (b.length > 3 && Math.abs(a.l
 const isArabic = (text: string) => /[\u0621-\u064a]/.test(text)
 const middle = (w: Word) => ({ x: (w.x0 + w.x1) / 2, y: (w.y0 + w.y1) / 2, h: w.y1 - w.y0 })
 
-interface Num { value: number; fraction: boolean; at: Word; scale?: boolean; outOf100?: boolean }
+interface Num {
+  value: number
+  fraction: boolean
+  at: Word
+  scale?: boolean
+  outOf100?: boolean
+  /** القراءتان اتفقتا على نفس الرقم في نفس المكان. */
+  twice?: boolean
+}
 
 const latin = (text: string) =>
   text.replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 0x6f0)).replace(/[٫,،]/g, '.')
 
-/** الأرقام المفردة فقط. المدى الطبيعي مثل (55.1~74.5) ليس قياسا. */
-function numbers(words: Word[]): Num[] {
+/** الأرقام المفردة فقط. المدى الطبيعي مثل (55.1~74.5) ليس قياسا، ويرجع مكانه في ranges. */
+function numbers(words: Word[], ranges: Word[]): Num[] {
   const out: Num[] = []
-  let open = false
+  // القوس المفتوح يشمل كلمتين بعده بالكثير، لأن قفلته تضيع أحيانا.
+  let open = 0
   for (const at of words) {
-    const text = latin(at.text)
-    const inside = open || /^[([{]/.test(text)
-    if (/[([{]/.test(text)) open = true
-    if (/[)\]}]/.test(text)) open = false
-    if (inside || /\d\s*[~\-–—]\s*\d/.test(text) || /[~]/.test(text)) continue
-    if (/^\/\s*100/.test(text)) continue
-    const score = /^(\d{2,3})\s*[/|l]\s*100/.exec(text)
-    const match = score ?? /^[^\d.]{0,2}(\d{1,4}(?:\.\d{1,2})?)(?:kg|l|kcal|%|كجم|points?)?[^\d]{0,2}$/i.exec(text)
+    // النقطة تُقرأ شرطة أحيانا: 27-4 بدل 27.4.
+    const text = latin(at.text).replace(/^(\d{1,3})-(\d)$/, '$1.$2')
+    const inside = open-- > 0 || /^[([{]/.test(text)
+    if (/[([{]/.test(text)) open = 2
+    if (/[)\]}]/.test(text)) open = 0
+    if (inside || /\d\s*[~\-–—]\s*\d/.test(text) || /[~]/.test(text)) {
+      if (/\d/.test(text)) ranges.push(at)
+      continue
+    }
+    if (/^\/\s*100$/.test(text)) continue
+    // في الورقة العربية تنعكس: «/10071» هي 71 من 100.
+    const score = /^(\d{2,3})\s*[/|l]\s*100/.exec(text) ?? /^\/100(\d{2,3})$/.exec(text)
+    const match = score ?? /^[^\d.]{0,3}(\d{1,4}(?:\.\d{1,2})?)(?:kg|l|kcal|%|كجم|points?)?[^\d]{0,2}$/i.exec(text)
     if (match) out.push({ value: Number(match[1]), fraction: match[1].includes('.'), at, outOf100: Boolean(score) })
   }
   return out
 }
 
+const covers = (a: Word, b: Word) => {
+  const [x, y] = [Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)]
+  return x > 0.5 * Math.min(a.x1 - a.x0, b.x1 - b.x0) && y > 0.4 * Math.min(a.y1 - a.y0, b.y1 - b.y0)
+}
+
+/** أرقام كل القراءات. الثانية تؤكد الأولى، أو تكمل اللي فاتها. */
+function gather(passes: Word[][]) {
+  const ranges: Word[] = []
+  const lists = passes.map((words) => rows(words).flatMap((line) => markScales(numbers(line, ranges))))
+  const all: Num[] = []
+  for (const list of lists) for (const n of list) {
+    if (ranges.some((r) => r !== n.at && covers(r, n.at))) continue
+    const twin = all.find((o) => covers(o.at, n.at))
+    if (!twin) all.push(n)
+    else if (twin.value === n.value) {
+      twin.twice = true
+      twin.scale ||= n.scale
+    } else if (!twin.fraction && n.fraction && String(n.value).replace('.', '') === String(twin.value)) Object.assign(twin, { value: n.value, fraction: true })
+    else if (!(n.value === twin.value * 10 || twin.fraction && !n.fraction)) all.push(n)
+  }
+  return all
+}
+
 /** سجل القياسات السابقة: عدة قيم بفاصلة بعد اسم واحد، والأحدث أبعدها عن الاسم. */
-function markHistory(line: Num[], label: Label) {
-  const side = line.filter((n) => n.fraction && !n.scale && (label.rtl ? n.at.x1 < label.box.x0 + 4 : n.at.x0 > label.box.x1 - 4))
+function markHistory(line: Num[], label: Label, rtl: boolean) {
+  const side = line.filter((n) => n.fraction && !n.scale && (rtl ? n.at.x1 < label.box.x0 + 4 : n.at.x0 > label.box.x1 - 4))
   if (side.length < 2 || !side.every((n) => Math.abs(n.value / side[0].value - 1) < 0.35)) return new Set<Num>()
-  side.sort((a, b) => (label.rtl ? b.at.x0 - a.at.x0 : a.at.x0 - b.at.x0)).pop()
+  side.sort((a, b) => (rtl ? b.at.x0 - a.at.x0 : a.at.x0 - b.at.x0)).pop()
   return new Set(side)
 }
 
@@ -191,7 +228,7 @@ function labels(lines: Word[][]): Label[] {
         const parts = phrase.split(' ')
         for (let i = 0; i + parts.length <= words.length; i++) {
           if (used.has(i) || !parts.every((p, j) => alike(words[i + j].text, p))) continue
-          if (id === 'w' && [words[i - 1], words[i + 1]].some((n) => n && NOT_WEIGHT.test(n.text))) continue
+          if (id === 'w' && (words[i].text === 'بالوزن' || [words[i - 1], words[i + 1]].some((n) => n && NOT_WEIGHT.some((not) => alike(n.text, not))))) continue
           const span = words.slice(i, i + parts.length).map((w) => w.at)
           parts.forEach((_, j) => used.add(i + j))
           found.push({ id, rtl, box: { text: phrase, x0: Math.min(...span.map((s) => s.x0)), x1: Math.max(...span.map((s) => s.x1)), y0: Math.min(...span.map((s) => s.y0)), y1: Math.max(...span.map((s) => s.y1)) } })
@@ -202,22 +239,46 @@ function labels(lines: Word[][]): Label[] {
   return found
 }
 
-interface Candidate { value: number; cost: number }
+interface Candidate {
+  value: number
+  cost: number
+  /** رقم ما له اسم مقروء بجنبه. لا يُقبل إلا إذا أكدته الحسبة. */
+  loose: boolean
+}
 
-export function readSheet(words: Word[], numeric: Word[] = words): Reading {
-  const lines = rows(words)
-  const numberLines = rows(numeric).map((line) => markScales(numbers(line)))
-  const all = numberLines.flat()
+const round = (value: number, digits = 1) => Math.round(value * 10 ** digits) / 10 ** digits
+const near = (a: number, b: number, by: number) => Math.abs(a - b) <= by + 1e-9
+/** أرقام التدريج من مضاعفات الخمسة، والقياس نادر يكون منها. */
+const isRound = (value: number) => near(value % 5, 0, 0)
+
+/**
+ * يقرأ الورقة من قراءة واحدة أو أكثر لنفس الصورة.
+ * الورقة العربية تجي بترتيبين: الرقم يسار الاسم أو يمينه، فنجرب الاثنين ونأخذ الأوضح.
+ */
+export function readSheet(...passes: Word[][]): Reading {
+  const words = passes.flat()
+  const lines = passes.map(rows)
+  const all = gather(passes)
   // «77/100» تُقرأ أحيانا كلمتين بحجمين مختلفين.
-  const hundreds = numeric.filter((w) => /^[/|l7]?100$/.test(latin(w.text)))
+  const hundreds = words.filter((w) => /^[/|l7]?100$/.test(latin(w.text))).map((w) => ({ ...w, slash: w.text.length > 3 }))
   for (const n of all) {
     const h = n.at.y1 - n.at.y0
-    if (hundreds.some((t) => t !== n.at && t.x0 - n.at.x1 > -0.3 * h && t.x0 - n.at.x1 < 1.5 * h && t.y0 < n.at.y1 && t.y1 > n.at.y0)) n.outOf100 = true
+    if (hundreds.some((t) => !covers(t, n.at) && (t.slash || h > 1.2 * (t.y1 - t.y0)) && t.y0 < n.at.y1 && t.y1 > n.at.y0 && [t.x0 - n.at.x1, n.at.x0 - t.x1].some((gap) => gap > -0.3 * h && gap < 1.5 * h))) n.outOf100 = true
   }
+  const names = lines.flatMap(labels)
   const width = Math.max(1, ...words.map((w) => w.x1)) - Math.min(...words.map((w) => w.x0), 0)
-  const names = labels(lines)
-  const seen = new Map<string, number>()
-  for (const n of all) if (!n.scale) seen.set(n.value.toFixed(2), (seen.get(n.value.toFixed(2)) ?? 0) + 1)
+  const sides = names.some((l) => l.rtl) ? [false, true] : [false]
+  const tries = sides.map((rtl) => solve(all, names, width, readHeight(lines), rtl))
+  const best = tries.reduce((a, b) => (b.weight > a.weight ? b : a))
+  return { values: best.values, unsure: METRICS.map((m) => m.id).filter((id) => id in best.values && !best.sure.has(id)), date: lines.map(readDate).find(Boolean) ?? null }
+}
+
+function solve(all: Num[], names: Label[], width: number, height: number | null, rtl: boolean) {
+  const count = new Map<number, number>()
+  for (const n of all) if (!n.scale) count.set(n.value, (count.get(n.value) ?? 0) + 1)
+  const repeats = (value: number) => Math.min(3, Math.max(0, (count.get(value) ?? 0) - 1))
+  const past = new Set<Num>()
+  const exact = new Set(all.filter((n) => n.fraction).map((n) => n.value))
 
   const options = new Map<Metric, Candidate[]>()
   for (const info of METRICS) {
@@ -225,12 +286,13 @@ export function readSheet(words: Word[], numeric: Word[] = words): Reading {
     for (const label of names.filter((l) => l.id === info.id)) {
       const from = middle(label.box)
       const h = Math.max(from.h, 1)
-      const beside = all.filter((n) => Math.abs(middle(n.at).y - from.y) < 0.8 * h)
-      const old = markHistory(beside, label)
+      const old = markHistory(all.filter((n) => Math.abs(middle(n.at).y - from.y) < 0.8 * h), label, rtl)
+      for (const n of old) past.add(n)
       for (const n of all) {
-        // نقاط الورقة ومستوى الدهون والسعرات ليس لها تدريج، فرقم التدريج هنا غلط أكيد.
-        if (n.scale && !info.digits) continue
         const at = middle(n.at)
+        const touching = Math.max(n.at.x0 - label.box.x1, label.box.x0 - n.at.x1) < 2.5 * h && Math.abs(at.y - from.y) < h
+        // نقاط الورقة ومستوى الدهون والسعرات ليس لها تدريج، فرقم التدريج هنا غلط أكيد.
+        if (n.scale && !info.digits && !(info.id === 'vf' && touching)) continue
         let { value } = n
         let cost = 0
         // الفاصلة تضيع أحيانا: 721 بدل 72.1.
@@ -239,69 +301,146 @@ export function readSheet(words: Word[], numeric: Word[] = words): Reading {
           cost += 0.35
         }
         if (value < info.min || value > info.max) continue
-        const [dx, dy] = [label.rtl ? label.box.x0 - n.at.x1 : n.at.x0 - label.box.x1, at.y - from.y]
+        const dy = at.y - from.y
+        let dx = rtl ? label.box.x0 - n.at.x1 : n.at.x0 - label.box.x1
+        // «المستوى 7»: الرقم ملاصق للكلمة، ومكانه يتغير حسب اتجاه السطر.
+        if (info.id === 'vf' && dx < -h) dx = rtl ? n.at.x0 - label.box.x1 : label.box.x0 - n.at.x1
+        if (info.id === 'vf' && dx > 4 * h && Math.abs(dy) < 1.4 * h) continue
         if (Math.abs(dy) < 1.4 * h && dx > -h) cost += 0.9 * (dx / width) + 0.12 * (Math.abs(dy) / h)
         else if (dy > 0 && dy < 6 * h && n.at.x1 > label.box.x0 - 2 * h && n.at.x0 < label.box.x1 + 4 * h) cost += 0.25 + 0.06 * (dy / h)
         else continue
         // تدريج الرسم أعداد صحيحة، والقياس فيه فاصلة.
         if (info.digits && !n.fraction) cost += 0.45
         if (!info.digits && n.fraction) cost += 0.8
-        if (n.scale) cost += 0.6
+        if (info.digits === 1 && isRound(value)) cost += 0.4
+        // المعادن مطبوعة برقمين بعد الفاصلة، فالناقص منها قراءة مبتورة.
+        if (info.id === 'mineral' && value === round(value)) cost += 0.5
+        // 0.80 و0.90 أرقام المؤشر، ولا يتميز القياس عنها.
+        if (info.id === 'whr' && Math.abs(value * 20 - Math.round(value * 20)) < 1e-6) continue
+        if (n.scale && !touching) cost += 0.6
+        // أرقام المؤشر تحت القياس أصغر منه.
+        if (['vf', 'whr'].includes(info.id) && at.h < 0.8 * h) cost += 0.4
         if (old.has(n)) cost += 0.7
-        if (info.id === 'score' && value === 100 && !n.outOf100) continue
+        if (info.id === 'score' && !n.outOf100 && (value === 100 || at.h < 1.1 * h)) continue
         if (info.id === 'score') cost += n.outOf100 ? -0.6 : 0.3
-        cost -= 0.12 * Math.min(3, Math.max(0, (seen.get(n.value.toFixed(2)) ?? 0) - 1))
+        cost -= 0.12 * repeats(value)
         best.set(value, Math.min(best.get(value) ?? Infinity, cost))
       }
     }
-    options.set(info.id, [...best].map(([value, cost]) => ({ value, cost })).sort((a, b) => a.cost - b.cost).slice(0, 12))
+    options.set(info.id, [...best].map(([value, cost]) => ({ value, cost, loose: false })).sort((a, b) => a.cost - b.cost).slice(0, 14))
+  }
+  // كل رقم بفاصلة قد يكون القياس، حتى لو اسمه ما انقرأ.
+  const pool = new Map<number, number>()
+  for (const n of all) if (n.fraction && !n.scale) {
+    const cost = 1.1 + (isRound(n.value) ? 0.4 : 0) + (past.has(n) ? 0.3 : 0) - 0.12 * repeats(n.value)
+    pool.set(n.value, Math.min(pool.get(n.value) ?? Infinity, cost))
+  }
+  const pick = (id: Metric): Candidate[] => {
+    const { min, max } = metric(id)
+    const named = options.get(id)!
+    return [...named, ...[...pool].filter(([v]) => v >= min && v <= max && !named.some((c) => c.value === v)).map(([value, cost]) => ({ value, cost, loose: true }))]
+  }
+
+  // الورقة تعيد نفس القياس بأكثر من شكل: نسبة الدهون، والكتلة بدون دهون، والحرق (370 + 21.6 × الكتلة بدون دهون).
+  // نختار الوزن وكتلة الدهون اللي تتفق معهم أكثر الأرقام.
+  const none: Candidate = { value: NaN, cost: 0.9, loose: false }
+  const [fs, ffms, bmis] = [pick('f'), pick('ffm'), pick('bmi')]
+  const burns = [...new Set(all.filter((n) => !n.fraction && !n.scale && n.value >= 600 && n.value <= 4500).map((n) => n.value))]
+  const match = (list: Candidate[], wanted: number, by: number, slack: number) => {
+    let [best, hit] = [none, false]
+    for (const c of list) {
+      const agrees = near(c.value, wanted, by)
+      if (c.loose && !agrees) continue
+      const cost = c.cost + (Number.isNaN(wanted) ? 0 : agrees ? 6 * Math.abs(c.value - wanted) - 1.4 : Math.min(1.5, 0.3 + Math.abs(c.value - wanted) / slack))
+      if (cost < best.cost) [best, hit] = [{ ...c, cost }, agrees]
+    }
+    return { ...best, hit }
+  }
+  type Matched = ReturnType<typeof match>
+  let top: { w: Candidate; fm: Candidate; f: Matched; ffm: Matched; bmi: Matched; bmr: number | undefined; proof: number } | undefined
+  let lowest = Infinity
+  for (const w of [...pick('w'), none]) for (const fm of [...pick('fm'), none]) {
+    if (fm.value >= 0.75 * w.value) continue
+    const lean = w.value - fm.value
+    const f = match(fs, (100 * fm.value) / w.value, 0.16, 2)
+    // بدون كتلة الدهون، النسبة والكتلة بدون دهون تكشفان بعض.
+    const ffm = match(ffms, Number.isNaN(lean) ? w.value * (1 - f.value / 100) : lean, Number.isNaN(lean) ? 0.16 : 0.11, 4)
+    const bmi = height ? match(bmis, w.value / height ** 2, 0.16, 2) : { ...none, hit: false }
+    const mass = Number.isNaN(lean) ? ffm.value : lean
+    const bmr = burns.find((v) => near(v, 370 + 21.6 * mass, 3))
+    const proof = Number(f.hit) + Number(ffm.hit) + Number(bmi.hit) + (bmr ? 2 : 0)
+    if ((w.loose || fm.loose) && proof < 3) continue
+    if (ffm.value >= w.value) continue
+    const cost = w.cost + fm.cost + f.cost + ffm.cost + bmi.cost - (bmr ? 1.2 : 0)
+    if (cost >= lowest) continue
+    lowest = cost
+    top = { w, fm, f, ffm, bmi, bmr, proof }
   }
 
   const values: Reading['values'] = {}
   const sure = new Set<Metric>()
-  // نسبة الدهون = كتلة الدهون ÷ الوزن. هذه الحسبة تكشف القراءة الغلط.
-  const none: Candidate[] = [{ value: NaN, cost: 0.9 }]
-  const pick = (id: Metric) => [...options.get(id)!, ...none]
-  let lowest = Infinity
-  for (const w of pick('w')) for (const fm of pick('fm')) for (const f of pick('f')) for (const ffm of pick('ffm').slice(0, 6)) {
-    const known = [w, fm, f].every((c) => !Number.isNaN(c.value))
-    const off = known ? Math.abs(f.value - (100 * fm.value) / w.value) : NaN
-    const free = Math.abs(w.value - fm.value - ffm.value)
-    let cost = w.cost + fm.cost + f.cost + ffm.cost
-    if (known) cost += off < 0.2 ? -1.2 : Math.min(1.5, off / 2)
-    if (!Number.isNaN(free)) cost += free < 0.2 ? -0.6 : Math.min(1, free / 4)
-    if (fm.value >= w.value || ffm.value >= w.value) cost += 3
-    if (cost >= lowest) continue
-    lowest = cost
-    sure.clear()
-    for (const [id, c] of [['w', w], ['fm', fm], ['f', f], ['ffm', ffm]] as const) {
-      if (Number.isNaN(c.value)) delete values[id]
-      else values[id] = c.value
-    }
-    if (off < 0.2) for (const id of ['w', 'fm', 'f'] as const) sure.add(id)
-    if (free < 0.2) for (const id of ['w', 'fm', 'ffm'] as const) sure.add(id)
+  const set = (id: Metric, value: number | undefined, certain = false) => {
+    if (value === undefined || Number.isNaN(value)) return
+    values[id] = value
+    if (certain) sure.add(id)
   }
-  const lean = values.ffm ?? (values.w && values.fm ? values.w - values.fm : undefined)
-  for (const { id } of METRICS) {
-    if (['w', 'fm', 'f', 'ffm'].includes(id)) continue
-    let list = options.get(id)!
-    // العضلات الهيكلية نحو نصف الكتلة بدون دهون، والماء نحو ثلاثة أرباعها.
-    if (lean && id === 'm') list = list.filter((c) => c.value > 0.42 * lean && c.value < 0.68 * lean)
-    if (lean && id === 'water') list = list.filter((c) => c.value > 0.64 * lean && c.value < 0.82 * lean)
-    if (lean && id === 'protein') list = list.filter((c) => c.value > 0.14 * lean && c.value < 0.26 * lean)
-    if (lean && id === 'mineral') list = list.filter((c) => c.value > 0.04 * lean && c.value < 0.1 * lean)
-    if (lean && id === 'bmr') list = [...list].sort((a, b) => Math.abs(a.value - (370 + 21.6 * lean)) - Math.abs(b.value - (370 + 21.6 * lean)))
-    if (!list[0]) continue
-    values[id] = list[0].value
-    if ((seen.get(list[0].value.toFixed(2)) ?? 0) > 1) sure.add(id)
-    if (id === 'score' && all.some((n) => n.outOf100 && n.value === values.score)) sure.add(id)
-    if (id === 'bmr' && lean && Math.abs(list[0].value - (370 + 21.6 * lean)) < 12) sure.add(id)
+  if (top) {
+    const { w, fm, f, ffm, bmi, bmr, proof } = top
+    // قياس الشهر الماضي في السجل يتفق مع نفسه أيضا، فلا يكفي وحده.
+    const old = [...past].some((n) => n.value === w.value) && ![...all].some((n) => n.value === w.value && !past.has(n))
+    const solid = !old && (proof > 1 || (f.hit && !f.loose))
+    set('w', w.value, solid)
+    set('fm', fm.value, solid && (f.hit || ffm.hit))
+    set('f', f.value, solid && f.hit && exact.has(f.value))
+    set('ffm', ffm.value, solid && ffm.hit && exact.has(ffm.value))
+    // الطول مطبوع في الورقة، فالحسبة أصدق من رقم ما يطابقها.
+    if (bmi.hit && !bmi.loose) set('bmi', bmi.value, solid && !isRound(bmi.value))
+    set('bmr', bmr, true)
   }
-  const { water, protein, mineral } = values
-  if (lean && water && protein && mineral && Math.abs(water + protein + mineral - lean) < 0.3) {
-    for (const id of ['water', 'protein', 'mineral'] as const) sure.add(id)
+  // الناقص منها ينحسب من الباقي، ويراجعه المستخدم.
+  if (values.w && !values.fm) set('fm', values.ffm ? round(values.w - values.ffm) : values.f ? round((values.w * values.f) / 100) : undefined)
+  if (values.w && values.fm && !values.f) set('f', round((100 * values.fm) / values.w))
+  if (values.w && values.fm && !values.ffm) set('ffm', round(values.w - values.fm))
+  if (values.w && height && !values.bmi) set('bmi', round(values.w / height ** 2))
+
+  const lean = values.ffm
+  const part = (id: Metric, low: number, high: number) => pick(id).filter((c) => !lean || (c.value > low * lean && c.value < high * lean)).sort((a, b) => a.cost - b.cost)
+  // العضلات الهيكلية نحو نصف الكتلة بدون دهون، وتتكرر في الرسم والسجل.
+  const muscle = part('m', 0.42, 0.66).find((c) => !c.loose || (lean && c.value > 0.5 * lean && c.value < 0.62 * lean && repeats(c.value) && !isRound(c.value)))
+  set('m', muscle?.value, Boolean(muscle && !muscle.loose && repeats(muscle.value) && !isRound(muscle.value)))
+  // الماء والبروتين والمعادن مجموعها الكتلة بدون دهون.
+  const parts = [part('water', 0.64, 0.82), part('protein', 0.14, 0.26), part('mineral', 0.04, 0.1)]
+  let sum: number[] | undefined
+  lowest = Infinity
+  if (lean) for (const a of parts[0]) for (const b of parts[1]) for (const c of parts[2]) {
+    const cost = a.cost + b.cost + c.cost + 8 * Math.abs(a.value + b.value + c.value - lean)
+    if ([a, b, c].every((x) => exact.has(x.value)) && near(a.value + b.value + c.value, lean, 0.16) && cost < lowest) [lowest, sum] = [cost, [a.value, b.value, c.value]]
   }
-  return { values, unsure: METRICS.map((m) => m.id).filter((id) => id in values && !sure.has(id)), date: readDate(lines) }
+  for (const [i, id] of (['water', 'protein', 'mineral'] as const).entries()) set(id, sum?.[i] ?? parts[i].find((c) => !c.loose)?.value, Boolean(sum && lowest < 1.5))
+
+  if (!values.bmr) set('bmr', options.get('bmr')!.find((c) => !lean || Math.abs(c.value / (370 + 21.6 * lean) - 1) < 0.12)?.value)
+  if (!values.bmi) set('bmi', options.get('bmi')![0]?.value)
+  const points = [...new Set(all.filter((n) => n.outOf100 && !n.scale && n.value >= 20 && n.value <= 130).map((n) => n.value))]
+  // النقاط مطبوعة بأكبر خط في الورقة.
+  const sizes = all.map((n) => middle(n.at).h).sort((a, b) => a - b)
+  const huge = all.filter((n) => !n.fraction && !n.scale && n.value >= 40 && n.value <= 110 && n.value !== 100 && middle(n.at).h > 1.7 * sizes[sizes.length >> 1])
+  const big = new Set(huge.map((n) => n.value)).size === 1 ? huge[0].value : undefined
+  set('score', points.length === 1 ? points[0] : (big ?? options.get('score')!.find((c) => !isRound(c.value) && c.cost < 0.7)?.value), points.length === 1 && (big === undefined || big === points[0]))
+  const [level, other] = options.get('vf')!
+  set('vf', level?.value, all.some((n) => n.twice && n.value === level?.value) && !(other && other.cost - level.cost < 0.3))
+  set('whr', options.get('whr')![0]?.value)
+
+  const known = Object.keys(values) as Metric[]
+  return { values, sure, weight: known.length + 2 * sure.size + (top?.proof ?? 0) }
+}
+
+/** الطول بالمتر من رأس الورقة، لحساب مؤشر الكتلة. */
+function readHeight(passes: Word[][][]) {
+  for (const line of passes.flat()) for (const [i, word] of line.entries()) {
+    const match = /^(1[2-9]\d|2[0-2]\d)(\.\d)?(cm|سم)?$/i.exec(latin(word.text))
+    if (match && (match[3] || /^(cm|سم)$/i.test(line[i + 1]?.text ?? ''))) return Number(match[1] + (match[2] ?? '')) / 100
+  }
+  return null
 }
 
 /** تاريخ القياس من رأس الورقة، بسنة من أربعة أرقام. */
