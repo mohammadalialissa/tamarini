@@ -7,6 +7,8 @@ import { Rest } from './rest.ts'
 import { Stage } from './stage.ts'
 import * as store from './store.ts'
 
+declare const VERSION: string
+
 const app = document.getElementById('app')!
 const tabs = document.getElementById('tabs')!
 const toastBox = document.getElementById('toast')!
@@ -51,6 +53,12 @@ function toast(text: string, ms = 2200) {
   toastBox.classList.add('on')
   clearTimeout(toastTimer)
   toastTimer = window.setTimeout(() => toastBox.classList.remove('on'), ms)
+}
+
+/** التحديث نزل والتطبيق مستخدم الحين، فلا نعيد فتحه إلا بإذنه: ممكن فيه رقم ما انحفظ. */
+function offerUpdate() {
+  if (document.getElementById('update')) return
+  document.body.append(h('button', { id: 'update', onclick: () => location.reload() }, 'وصل تحديث للتطبيق', h('b', {}, 'حدّث الآن')))
 }
 
 /** يحفظ أولا، ثم يعتمد التغيير. إذا فشل الحفظ لا يظهر للمستخدم كأنه نجح. */
@@ -953,6 +961,7 @@ function settingsPage(): Node[] {
       pick,
     ),
     h('section', { class: 'card' }, h('h2', {}, 'بدون نت'), offlineLine()),
+    h('section', { class: 'card' }, h('h2', {}, 'النسخة ', num(VERSION)), h('p', { class: 'soft' }, 'التطبيق يحدّث نفسه لما تفتحه ومعك نت.')),
     h(
       'section',
       { class: 'card' },
@@ -1053,7 +1062,9 @@ async function start() {
     history.replaceState(null, '', location.pathname)
     render()
   })
-  void register().then(() => installed() && startDownload())
+  let touched = false
+  for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => (touched = true), { once: true, capture: true })
+  void register(() => (touched ? offerUpdate() : location.reload())).then(() => installed() && startDownload())
   try {
     muscles = await (await fetch('data/moves.json')).json()
     if (place().page === 'slot') render()

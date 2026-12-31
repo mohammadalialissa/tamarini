@@ -71,12 +71,26 @@ async function olderCaches() {
   )
 }
 
-export async function register() {
+/** يسجل التطبيق للعمل بدون نت، وينادي `updated` لما تنزل نسخة أجدد من المفتوحة. */
+export async function register(updated: () => void) {
   if (!('serviceWorker' in navigator)) return
+  // أول مرة يتفعّل فيها ليست تحديثا.
+  let had = Boolean(navigator.serviceWorker.controller)
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (had) updated()
+    had = true
+  })
   try {
     const registration = await navigator.serviceWorker.register('sw.js')
     if (installed()) await navigator.storage?.persist?.()
     // المتصفح يتأخر أحيانا في ملاحظة التحديث، فنسأل عنه مع كل فتحة. بدون نت يفشل بصمت.
+    let asked = Date.now()
+    // الآيفون يرجّع التطبيق من الخلفية بدون ما يفتحه من جديد، فنسأل مع كل رجعة أيضا.
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden || Date.now() - asked < 60_000) return
+      asked = Date.now()
+      void registration.update().catch(() => {})
+    })
     if (navigator.serviceWorker.controller) await registration.update().catch(() => {})
   } catch (error) {
     console.error(error)

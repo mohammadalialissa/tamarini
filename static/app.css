@@ -198,6 +198,8 @@ input::placeholder { color: #5c5c66; opacity: 1; }
 [data-page='slot'][data-rest] #app, [data-page='body'][data-rest] #app, [data-page='report'][data-rest] #app { padding-bottom: calc(env(safe-area-inset-bottom) + 124px) !important; }
 #toast { position: fixed; z-index: 9; inset: calc(var(--top) + 14px) 16px auto; max-width: 420px; margin: auto; padding: 15px 20px; border-radius: 20px; background: var(--text); color: var(--bg); font-weight: 700; text-align: center; opacity: 0; transform: translateY(-130%); visibility: hidden; transition: 0.28s var(--ease); pointer-events: none; }
 #toast.on { opacity: 1; transform: none; visibility: visible; }
+#update { position: fixed; z-index: 8; inset: calc(var(--top) + 14px) 16px auto; max-width: 420px; margin: auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; padding-block: 10px; padding-inline: 20px 10px; border-radius: 22px; background: var(--text); color: var(--bg); font-weight: 700; box-shadow: 0 0 0 5px var(--bg); }
+#update b { padding: 10px 16px; border-radius: 14px; background: var(--fire); color: var(--on-fire); }
 
 /* تقدمي */
 .top { padding: calc(var(--top) + 26px) 0 34px; }

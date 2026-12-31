@@ -1,5 +1,5 @@
 import type { Worker } from 'tesseract.js'
-import { SLIP_WIDTH, found, isSlip, readSheet, type Reading, type Word } from './inbody.ts'
+import { METRICS, SLIP_WIDTH, found, isSlip, readSheet, type Reading, type Word } from './inbody.ts'
 
 /** عنصر الصورة يفتح كل الصيغ اللي يعرفها الجوال، ويعدل اتجاهها. */
 async function decode(file: Blob) {
@@ -14,11 +14,11 @@ async function decode(file: Blob) {
 }
 
 /** صورة رمادية بإضاءة متساوية. الظل على الورقة أكثر ما يُفشل القراءة. */
-async function prepare(file: Blob) {
+async function prepare(file: Blob, zoom = 1) {
   const image = await decode(file)
   const [short, long] = [image.naturalWidth, image.naturalHeight].sort((a, b) => a - b)
   // الإيصال الطويل يُقاس بعرضه، وإلا صغر خطه لين يختفي.
-  const scale = isSlip(short, long) ? Math.min(SLIP_WIDTH / short, 8000 / long) : Math.min(3400, Math.max(2200, long)) / long
+  const scale = zoom * (isSlip(short, long) ? Math.min(SLIP_WIDTH / short, 8000 / long) : Math.min(3400, Math.max(2200, long)) / long)
   const canvas = document.createElement('canvas')
   const [W, H] = [(canvas.width = Math.round(image.naturalWidth * scale)), (canvas.height = Math.round(image.naturalHeight * scale))]
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!
@@ -67,6 +67,8 @@ const complete = (r: Reading) => ['w', 'm', 'f'].every((id) => id in r.values)
 /** الحسبة أكدت الأرقام الأساسية، فلا داعي لقراءة ثانية. */
 const certain = (r: Reading) => complete(r) && !r.unsure.includes('w') && !r.unsure.includes('f') && found(r) > 11
 const rank = (r: Reading) => 2 * found(r) - r.unsure.length
+/** كل ما يطبعه الإيصال: لا يطبع المعادن ولا الخصر. */
+const SLIP_FIELDS = METRICS.map((m) => m.id).filter((id) => id !== 'mineral' && id !== 'whr')
 
 /** يقرأ الورقة داخل الجوال، صورة أو PDF. لا تُرسل ولا تُحفظ. */
 export async function scan(file: Blob, step: (percent: number) => void, show: (page: Blob) => void): Promise<Reading> {
@@ -101,14 +103,14 @@ export async function scan(file: Blob, step: (percent: number) => void, show: (p
 async function scanImage(file: Blob, step: (percent: number) => void): Promise<Reading> {
   const { default: Tesseract } = await import('tesseract.js')
   const base = new URL('data/ocr/', document.baseURI).href
-  let offset = 0
+  let [offset, span] = [0, 45]
   const open = (lang: string) =>
     Tesseract.createWorker(lang, 1, {
       workerPath: `${base}worker.min.js`, workerBlobURL: false,
       corePath: `${base}tesseract-core-simd-lstm.wasm.js`, langPath: base.replace(/\/$/, ''), cacheMethod: 'none',
-      logger: (m) => { if (m.status === 'recognizing text') step(Math.round(offset + 45 * m.progress)) },
+      logger: (m) => { if (m.status === 'recognizing text') step(Math.round(offset + span * m.progress)) },
     })
-  const canvas = await prepare(file)
+  let canvas = await prepare(file)
   const mode = { tessedit_pageseg_mode: Tesseract.PSM.SPARSE_TEXT, user_defined_dpi: '250' }
   step(4)
   let worker = await open('eng')
@@ -124,7 +126,21 @@ async function scanImage(file: Blob, step: (percent: number) => void): Promise<R
     await worker.setParameters(mode)
     const arabic = await words(worker, canvas)
     const second = readSheet(english, arabic)
-    return rank(second) > rank(first) ? second : first
+    const best = rank(second) > rank(first) ? second : first
+    // الإيصال خطه صغير، فقراءة ثالثة بحجم ثاني تكمل الناقص وتحسم المختلف عليه.
+    const [short, long] = [canvas.width, canvas.height].sort((a, b) => a - b)
+    if (!best.slip && !isSlip(short, long)) return best
+    if (best.slip && SLIP_FIELDS.every((id) => id in best.values) && !best.unsure.length) return best
+    await worker.terminate()
+    ;[offset, span] = [95, 4]
+    const zoom = 0.85
+    canvas.width = canvas.height = 0
+    canvas = await prepare(file, zoom)
+    worker = await open('eng')
+    await worker.setParameters(mode)
+    const again = (await words(worker, canvas)).map((w) => ({ text: w.text, x0: w.x0 / zoom, x1: w.x1 / zoom, y0: w.y0 / zoom, y1: w.y1 / zoom }))
+    const third = readSheet(english, arabic, again)
+    return rank(third) >= rank(best) ? third : best
   } finally {
     await worker.terminate()
     canvas.width = canvas.height = 0
