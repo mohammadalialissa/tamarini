@@ -1,5 +1,5 @@
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
-import { joinPieces, type Word } from './inbody.ts'
+import { SLIP_WIDTH, isSlip, joinPieces, type Word } from './inbody.ts'
 
 const base = new URL('data/ocr/pdf/', document.baseURI).href
 GlobalWorkerOptions.workerSrc = `${base}worker.js`
@@ -35,7 +35,8 @@ export async function openPdf(file: Blob) {
     pages.push({
       words: joinPieces(words),
       picture: async () => {
-        const viewport = page.getViewport({ scale: 2400 / Math.max(size.width, size.height) })
+        const [short, long] = [size.width, size.height].sort((a, b) => a - b)
+        const viewport = page.getViewport({ scale: isSlip(short, long) ? Math.min(SLIP_WIDTH / short, 8000 / long) : 2400 / long })
         const canvas = document.createElement('canvas')
         canvas.width = Math.round(viewport.width)
         canvas.height = Math.round(viewport.height)

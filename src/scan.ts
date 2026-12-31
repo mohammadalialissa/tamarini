@@ -1,5 +1,5 @@
 import type { Worker } from 'tesseract.js'
-import { found, readSheet, type Reading, type Word } from './inbody.ts'
+import { SLIP_WIDTH, found, isSlip, readSheet, type Reading, type Word } from './inbody.ts'
 
 /** عنصر الصورة يفتح كل الصيغ اللي يعرفها الجوال، ويعدل اتجاهها. */
 async function decode(file: Blob) {
@@ -16,8 +16,9 @@ async function decode(file: Blob) {
 /** صورة رمادية بإضاءة متساوية. الظل على الورقة أكثر ما يُفشل القراءة. */
 async function prepare(file: Blob) {
   const image = await decode(file)
-  const long = Math.max(image.naturalWidth, image.naturalHeight)
-  const scale = Math.min(3400, Math.max(2200, long)) / long
+  const [short, long] = [image.naturalWidth, image.naturalHeight].sort((a, b) => a - b)
+  // الإيصال الطويل يُقاس بعرضه، وإلا صغر خطه لين يختفي.
+  const scale = isSlip(short, long) ? Math.min(SLIP_WIDTH / short, 8000 / long) : Math.min(3400, Math.max(2200, long)) / long
   const canvas = document.createElement('canvas')
   const [W, H] = [(canvas.width = Math.round(image.naturalWidth * scale)), (canvas.height = Math.round(image.naturalHeight * scale))]
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!
