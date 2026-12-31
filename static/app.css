@@ -202,22 +202,35 @@ input::placeholder { color: #5c5c66; opacity: 1; }
 #update b { padding: 10px 16px; border-radius: 14px; background: var(--fire); color: var(--on-fire); }
 
 /* الجسم جزء جزء */
-.segments { --tall: clamp(420px, 122vw, 540px); margin: 0 calc(-1 * var(--side)) 26px; padding: 0 var(--side); background: radial-gradient(70% 300px at 50% 320px, rgb(255 90 31 / 0.22), transparent 78%); }
+.segments { --tall: clamp(454px, 124vw, 540px); margin: 0 calc(-1 * var(--side)) 26px; padding: 0 var(--side); background: radial-gradient(70% 300px at 50% 320px, rgb(255 90 31 / 0.22), transparent 78%); }
 .segments .body { position: relative; height: var(--tall); margin-top: 18px; }
 .segments .figure { position: absolute; inset: 0; margin: auto; aspect-ratio: 560 / 1050; height: 100%; }
-.segments .figure img { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity 0.3s var(--ease); }
-.part { position: absolute; display: grid; justify-items: start; width: 124px; line-height: 1.25; }
+.segments .figure :is(img, canvas, .plain) { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity 0.3s var(--ease); }
+.segments .figure canvas { animation: appear 0.35s var(--ease); cursor: grab; }
+.segments.live .figure { touch-action: pan-y; }
+.live .plain { opacity: 0; }
+.segments:not(.live) .shaped { display: none; }
+@keyframes appear { from { opacity: 0; } }
+.part { position: absolute; display: grid; justify-items: start; line-height: 1.25; }
 .part .name { font-size: 13px; font-weight: 700; color: var(--soft); }
 .part b { font-size: clamp(25px, 7.4vw, 32px); font-weight: 900; letter-spacing: -0.03em; }
-.part .kilos { font-size: 14px; font-weight: 700; }
-.part .change { font-size: 13px; }
+.part .kilos { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 700; }
+.part .change { gap: 2px; font-size: 13px; }
 .part.ra { inset: 2% 0 auto auto; }
 .part.la { inset: 2% auto auto 0; justify-items: end; }
-.part.rl { inset: 66% 0 auto auto; }
-.part.ll { inset: 66% auto auto 0; justify-items: end; }
-.part.t { inset: 33.5% 0 auto; margin: auto; width: fit-content; min-width: 104px; padding: 8px 12px 10px; justify-items: center; border-radius: 18px; background: rgb(11 11 13 / 0.8); }
-.part.t .name { color: var(--text); font-size: 12px; }
-.segments > .soft { margin: 14px 0 18px; }
+.part.rl { inset: 80% 0 auto auto; }
+.part.ll { inset: 80% auto auto 0; justify-items: end; }
+.part.t { inset: 60% 0 auto auto; }
+.segments .line { position: absolute; inset: 0; margin: auto; height: 100%; aspect-ratio: 560 / 1050; pointer-events: none; stroke: #fff; stroke-width: 3; }
+.line circle { fill: #fff; stroke: none; }
+.part { pointer-events: none; }
+.level { display: inline-flex; align-items: center; gap: 4px; margin: 3px 0 4px; padding: 1px 7px 2px 8px; border-radius: 9px; background: var(--good); color: #04160b; font-size: 11.5px; font-weight: 800; white-space: nowrap; }
+@media (max-width: 359px) { .level .than { display: none; } .part .kilos { gap: 4px; font-size: 13px; } }
+.level svg { stroke-width: 3.4; }
+.level.low, .level.fat.low { background: #ffc24b; color: #231700; }
+.level.fat.high { background: var(--bad); color: #2b0a03; }
+.segments > .soft { margin: 14px 0; text-wrap: pretty; }
+.segments > .soft + .balance { margin-top: 18px; }
 .segments .blank { --tall: 300px; overflow: clip; -webkit-mask: linear-gradient(#000 60%, transparent); mask: linear-gradient(#000 60%, transparent); }
 .segments .blank .figure { height: 560px; inset: 0 0 auto; }
 .segments .ask { display: grid; gap: 12px; margin-top: 8px; }

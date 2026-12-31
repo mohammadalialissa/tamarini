@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { DAYS, MUSCLES, SWAPS, allMoves, alternates, everyMove, movesOf, swapsOf } from '../src/plan.ts'
+import { buildOf, heightOf, levelOf } from '../src/build.ts'
 import { joinPieces, readSheet } from '../src/inbody.ts'
 import { readFigures } from '../src/segments.ts'
 import * as store from '../src/store.ts'
@@ -334,6 +335,36 @@ test('body parts are saved, backed up, and compared only with the same kind of s
   assert.deepEqual(store.joinParts({ 'm-ra': 3, 'mi-ra': 94 }, receipt.p), receipt.p)
   assert.deepEqual(store.joinParts(receipt.p, {}), receipt.p)
   assert.deepEqual(store.muscleShare(s), { value: 42.5, sinceLast: { by: 0, percent: 0 } })
+})
+
+test('says normal, below or above for each part, the way each kind of sheet means it', () => {
+  const inbody = { d: '2026-12-02', v: { w: 80 }, p: { 'mi-ra': 84.9, 'mi-la': 85, 'mi-t': 89.9, 'mi-rl': 110, 'mi-ll': 110.1, 'fi-ra': 79, 'fi-la': 160, 'fi-t': 161 } }
+  const muscle = (body: store.Body, height: number | null) => (['ra', 'la', 't', 'rl', 'll'] as const).map((part) => levelOf(body, part, 'muscle', height))
+  assert.deepEqual(muscle(inbody, null), ['low', 'normal', 'low', 'normal', 'high'])
+  assert.deepEqual((['ra', 'la', 't', 'rl'] as const).map((part) => levelOf(inbody, part, 'fat', null)), ['low', 'normal', 'high', null])
+  // الإيصال: رجل طوله 1.80 طبيعي العضل، ثم نفس الجسم بذراع ضعيفة ورجل قوية.
+  const lean = 22 * 1.8 ** 2 * 0.85
+  const receipt = (ra: number, rl: number) => ({ d: '2026-12-03', v: { w: 72, fm: 72 - lean, bmi: 72 / 1.8 ** 2 }, p: { 'm-ra': ra, 'm-la': 3.7, 'm-t': 29.7, 'm-rl': rl, 'm-ll': 10.4, 'fp-ra': 9, 'fp-la': 10, 'fp-t': 21.1 } })
+  const height = heightOf([], receipt(3.7, 10.4))
+  assert.ok(Math.abs(height! - 1.8) < 1e-9)
+  assert.deepEqual(muscle(receipt(3.7, 10.4), height), ['normal', 'normal', 'normal', 'normal', 'normal'])
+  const uneven = muscle(receipt(2.9, 12.4), height)
+  assert.deepEqual([uneven[0], uneven[3]], ['low', 'high'])
+  assert.deepEqual((['ra', 'la', 't'] as const).map((part) => levelOf(receipt(3.7, 10.4), part, 'fat', height)), ['low', 'normal', 'high'])
+  // بدون الطول أو بدون جزء ما نحكم بالتخمين.
+  assert.equal(levelOf(receipt(3.7, 10.4), 'ra', 'muscle', null), null)
+  assert.equal(levelOf({ ...receipt(3.7, 10.4), p: { 'm-ra': 3.7 } }, 'ra', 'muscle', height), null)
+})
+
+test('the body is drawn from the kilos of each part, and the height comes from any sheet', () => {
+  const old = { d: '2026-11-02', v: { w: 81, bmi: 25 } }
+  const now = { d: '2026-12-02', v: { w: 80 }, p: { 'm-ra': 3, 'f-ra': 1.2, 'm-t': 26, 'f-t': 9, 'm-ll': 9, 'fp-ll': 25 } }
+  assert.equal(heightOf([old, now], now), 1.8)
+  assert.equal(heightOf([now], now), null)
+  // الطرف الناقص يأخذ رقم أخوه، والدهون من نسبتها إذا ما انطبع وزنها.
+  assert.deepEqual(buildOf(now, 1.8), { height: 1.8, parts: { ra: { lean: 3, fat: 1.2 }, la: { lean: 3, fat: 1.2 }, t: { lean: 26, fat: 9 }, rl: { lean: 9, fat: 3 }, ll: { lean: 9, fat: 3 } } })
+  assert.equal(buildOf({ ...now, p: { 'm-ra': 3, 'f-ra': 1.2, 'm-rl': 9, 'f-rl': 3 } }, 1.8), null)
+  assert.equal(buildOf(old, 1.8), null)
 })
 
 test('joins letters that a PDF stores one by one, Arabic from right to left', () => {

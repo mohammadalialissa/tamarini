@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { Library, type Asset, type Framing, type Header, type Sex } from './asset'
+import { paints, skinMaterial, studio } from './material'
 import { paintMuscles, paintSpot } from './paint'
 import { Skin, type Weights } from './skin'
 
@@ -58,12 +59,7 @@ export class ExercisePlayer {
   private readonly camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 200)
   private readonly controls: OrbitControls
   private readonly size: ResizeObserver
-  private readonly paint = {
-    tint: { value: new THREE.Color() },
-    bias: { value: 0 },
-    gain: { value: 0 },
-    most: { value: 0 },
-  }
+  private readonly paint = paints()
   private readonly accent = new THREE.Color()
   private readonly skins = new Map<Sex, Promise<THREE.Texture>>()
   private loaded: Loaded | null = null
@@ -90,18 +86,7 @@ export class ExercisePlayer {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
     this.renderer.setPixelRatio(Math.min(2, devicePixelRatio))
     this.setColors(options.accent ?? 0xff5a4e, options.background ?? null)
-    // Studio light for a dark page. It is fixed to the camera, so the body keeps its bright edge from every side.
-    this.scene.add(this.camera, new THREE.HemisphereLight(0xffffff, 0x2a2d36, 0.8))
-    for (const [color, strength, ...at] of [
-      [0xffffff, 2.7, -2.6, 3.4, 2.4],
-      [0xffffff, 0.35, 3, 0.5, 3],
-      [options.accent ?? 0xff5a4e, 5, 3, 1.4, -2.6],
-      [options.accent ?? 0xff5a4e, 3.4, -3, 1, -2.8],
-    ] as [THREE.ColorRepresentation, number, number, number, number][]) {
-      const light = new THREE.DirectionalLight(color, strength)
-      light.position.set(at[0], at[1], at[2])
-      this.camera.add(light, light.target)
-    }
+    studio(this.scene, this.camera, options.accent ?? 0xff5a4e)
     this.controls = new OrbitControls(this.camera, canvas)
     this.controls.enablePan = false
     this.controls.autoRotateSpeed = 1
@@ -160,7 +145,7 @@ export class ExercisePlayer {
     }
     body.setAttribute('uv', new THREE.BufferAttribute(bones.array('uv', Uint16Array), 2, true))
     body.setIndex(new THREE.BufferAttribute(skin.indices, 1))
-    const figure = new THREE.Mesh(body, this.skinMaterial(texture))
+    const figure = new THREE.Mesh(body, skinMaterial(texture, this.paint))
     figure.frustumCulled = false
     group.add(figure)
 
@@ -301,28 +286,6 @@ export class ExercisePlayer {
       this.skins.set(sex, skin)
     }
     return skin
-  }
-
-  private skinMaterial(map: THREE.Texture) {
-    const material = new THREE.MeshStandardMaterial({ map, color: 0xcad5e1, roughness: 0.6, side: THREE.DoubleSide })
-    material.onBeforeCompile = (shader) => {
-      for (const [name, uniform] of Object.entries(this.paint)) shader.uniforms['paint_' + name] = uniform
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute float paint;\nvarying float vPaint;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPaint = paint;')
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          '#include <common>\nvarying float vPaint;\nuniform vec3 paint_tint;\nuniform float paint_bias, paint_gain, paint_most;',
-        )
-        .replace(
-          '#include <map_fragment>',
-          `#include <map_fragment>
-          float mark = smoothstep(0.0, 1.0, clamp(paint_bias + vPaint * paint_gain, 0.0, 1.0));
-          diffuseColor.rgb = mix(diffuseColor.rgb, paint_tint, paint_most * mark);`,
-        )
-    }
-    return material
   }
 
   private repaint() {
