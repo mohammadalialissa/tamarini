@@ -24,7 +24,7 @@ const all = [
   ['day-off', { id: 'dumbbell-lateral-raise', keep: [0], from: [0.35, 0.05, 1], target: [0, 1.3, 0], height: 1.15, at: 0, shares: [] }],
 ].map(([name, shot]) => [name, { w: 860, h: 940, shares: moves[shot.id].muscles.map((m) => m.share), ...shot }])
 // الواقف يحتاج مسافة أبعد حتى لا ينقص رأسه.
-const FAR = ['dumbbell-shrug', 'captains-chair-knee-raise']
+const FAR = ['dumbbell-shrug', 'captains-chair-knee-raise', 'pull-ups', 'hanging-knee-raises', 'dumbbell-curl', 'ez-bar-curl']
 for (const { id } of allMoves()) all.push([id, { id, w: 300, h: 300, at: 0.5, zoom: FAR.includes(id) ? 1 : 0.8, shares: moves[id].muscles.map((m) => m.share) }])
 const only = process.argv.slice(2)
 const jobs = all.filter(([name]) => !only.length || only.includes(name))

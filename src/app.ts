@@ -2,7 +2,8 @@ import { lineChart } from './chart.ts'
 import { h, icon } from './dom.ts'
 import { METRICS, metric, type Info, type Metric, type Reading } from './inbody.ts'
 import { download, installed, isApplePhone, progress, register } from './offline.ts'
-import { DAYS, MUSCLES, alternates, movesOf, type Day, type Slot, type WeekType } from './plan.ts'
+import { DAYS, MUSCLES, alternates, everyMove, movesOf, repsOf, swapsOf, type Day, type Move, type Slot, type WeekType } from './plan.ts'
+import { Rest } from './rest.ts'
 import { Stage } from './stage.ts'
 import * as store from './store.ts'
 
@@ -11,12 +12,17 @@ const tabs = document.getElementById('tabs')!
 const toastBox = document.getElementById('toast')!
 const PLACE = 'tamarini-place'
 const WEIGHT_STEP = 2.5
+const REST = 90
+const TARGETS = [8, 10, 12, 15, 20]
 
 let state = store.empty()
 let muscles: Record<string, { muscles: { name: string; share: number }[] }> = {}
 let editing: { move: string; t: number } | null = null
 let draft: { move: string; w: string; r: string } | null = null
 let allSessions = false
+let choosing = false
+let aiming = false
+let allLifts = false
 let muscle = 0
 let shownMetric: Metric = 'm'
 interface Sheet { photo: string; reading: Reading | null; percent: number; failed: '' | 'locked' | 'unreadable' }
@@ -30,6 +36,7 @@ const longDate = format({ weekday: 'long', day: 'numeric', month: 'long' })
 const shortDate = format({ day: 'numeric', month: 'long' })
 const fullDate = format({ day: 'numeric', month: 'long', year: 'numeric' })
 const monthName = format({ month: 'long' })
+const monthDate = (month: string) => store.fromKey(`${month}-01`)
 const today = () => store.trainingDay()
 const todayKey = () => store.dateKey(today())
 
@@ -61,12 +68,13 @@ function commit(next: store.State) {
 
 // ---------------------------------------------------------------- التنقل
 
-type Place = { page: 'settings' } | { page: 'progress' } | { page: 'body'; date?: string } | { page: 'day'; day: Day } | { page: 'slot'; day: Day; slot: Slot }
+type Place = { page: 'settings' } | { page: 'progress' } | { page: 'body'; date?: string } | { page: 'report'; month: string } | { page: 'day'; day: Day } | { page: 'slot'; day: Day; slot: Slot }
 
 function place(): Place {
   const [first, second] = location.hash.slice(1).split('/')
   if (first === 'settings') return { page: 'settings' }
   if (first === 'progress') return { page: 'progress' }
+  if (first === 'report') return { page: 'report', month: /^\d{4}-(0[1-9]|1[0-2])$/.test(second) ? second : reportMonth() }
   if (first === 'body') return { page: 'body', date: state.body.some((b) => b.d === second) ? second : undefined }
   const day = DAYS.find((d) => d.id === first) ?? DAYS[today().getDay()]
   const slot = day.slots.find((s) => s.id === second)
@@ -87,7 +95,7 @@ function back(to: string) {
 /** صفحة جديدة: ننسى ما كان مفتوحا في السابقة. */
 function enter() {
   editing = draft = null
-  allSessions = false
+  allSessions = choosing = aiming = allLifts = false
   muscle = 0
   if (sheet) URL.revokeObjectURL(sheet.photo)
   sheet = null
@@ -106,12 +114,12 @@ function enter() {
 function render() {
   const at = place()
   document.body.dataset.page = at.page
-  const tab = at.page === 'progress' ? 1 : at.page === 'settings' ? 2 : 0
+  const tab = at.page === 'progress' || at.page === 'report' ? 1 : at.page === 'settings' ? 2 : 0
   tabs.querySelectorAll('button').forEach((b, i) => (i === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')))
   if (at.page === 'slot') return exercisePage(at.day, at.slot)
   stage.hide()
   app.replaceChildren(
-    ...(at.page === 'settings' ? settingsPage() : at.page === 'progress' ? progressPage() : at.page === 'body' ? bodyPage(at.date) : dayPage(at.day)),
+    ...(at.page === 'settings' ? settingsPage() : at.page === 'progress' ? progressPage() : at.page === 'body' ? bodyPage(at.date) : at.page === 'report' ? reportPage(at.month) : dayPage(at.day)),
   )
 }
 
@@ -121,12 +129,21 @@ const tabButton = (hash: string, name: Parameters<typeof icon>[0], label: string
 
 const week = () => store.weekType(state, today())
 
+/** البديل الذي اختاره المستخدم لهذا اليوم فقط. */
+const swapped = (slot: Slot) => {
+  const saved = state.swap[slot.id]
+  return saved?.d === todayKey() ? swapsOf(slot, week()).find((m) => m.id === saved.id) : undefined
+}
+
 const chosen = (slot: Slot) => {
+  const instead = swapped(slot)
+  if (instead) return instead
   const moves = movesOf(slot, week())
   return moves.find((m) => m.id === state.tools[slot.id]) ?? moves[0]
 }
 
-const setsToday = (slot: Slot) => store.sessions(state, chosen(slot).id).find((s) => s.d === todayKey())?.sets ?? []
+/** جولات اليوم بأي أداة، حتى لو بدأ بالجهاز وكمّل بالبديل. */
+const setsToday = (slot: Slot) => everyMove(slot).flatMap((m) => store.entries(state, m.id)).filter((e) => e.d === todayKey())
 
 const dateOf = (index: number) => {
   const start = store.weekStart(today())
@@ -242,9 +259,11 @@ function weekSwitch() {
 
 function slotRow(day: Day, slot: Slot, i: number) {
   const move = chosen(slot)
-  const latest = store.sessions(state, move.id)[0]
-  const done = latest?.d === todayKey()
-  const top = latest && store.best(latest.sets)
+  const mine = setsToday(slot)
+  const done = mine.length > 0
+  const sets = done ? mine : store.sessions(state, move.id)[0]?.sets
+  const top = sets && store.best(sets)
+  const tool = swapped(slot) ? `البديل: ${move.name ?? move.tool}` : move.tool
   return h(
     'li',
     { style: `--i:${i}` },
@@ -252,7 +271,7 @@ function slotRow(day: Day, slot: Slot, i: number) {
       'button',
       { class: done && 'done', onclick: () => go(`#${day.id}/${slot.id}`) },
       h('span', { class: 'shot' }, picture(move.id, 300), done && h('span', { class: 'tick' }, icon('check', 18))),
-      h('span', { class: 'what' }, h('span', { class: 'name' }, slot.name), h('span', { class: 'soft' }, done ? `اليوم: ${setsText(latest.sets.length)}` : move.tool)),
+      h('span', { class: 'what' }, h('span', { class: 'name' }, slot.name), h('span', { class: 'soft' }, done ? `اليوم: ${setsText(mine.length)}` : tool)),
       top
         ? h('span', { class: 'last' }, top.w ? h('b', { class: 'num' }, top.w) : h('b', { class: 'word' }, 'وزن الجسم'), h('span', { class: 'soft' }, top.w ? 'كجم × ' : '× ', num(top.r)))
         : icon('next', 20),
@@ -318,11 +337,17 @@ function exercisePage(day: Day, slot: Slot) {
     h('button', { class: 'round', 'aria-label': `رجوع إلى ${day.name}`, onclick: () => back(`#${day.id}`) }, icon('back')),
     h('div', { class: 'steps', role: 'img', 'aria-label': `التمرين ${index + 1} من ${day.slots.length}` }, ...day.slots.map((s, i) => h('i', { class: [setsToday(s).length > 0 && 'on', i === index && 'here'].filter(Boolean).join(' ') }))),
   )
+  const instead = swapped(slot)
   const title = h(
     'header',
     { class: 'title' },
-    h('h1', {}, slot.name),
-    moves.length === 1 && h('p', { class: 'soft' }, move.tool),
+    h('h1', {}, move.name ?? slot.name),
+    h(
+      'div',
+      { class: 'tool' },
+      h('p', { class: 'soft' }, instead ? (move.name ? `بديل اليوم عن ${slot.name}` : `${move.tool}، بديل اليوم`) : moves.length === 1 && move.tool),
+      h('button', { 'aria-expanded': String(choosing), onclick: () => { choosing = !choosing; render() } }, icon('swap', 18), instead ? 'رجّع أو غيّر' : 'مشغول؟ اعرض البديل'),
+    ),
     h(
       'div',
       { class: 'muscles', role: 'group', 'aria-label': 'العضلات الشغالة' },
@@ -332,6 +357,7 @@ function exercisePage(day: Day, slot: Slot) {
     ),
   )
   const tools =
+    !instead &&
     moves.length > 1 &&
     h(
       'div',
@@ -354,7 +380,7 @@ function exercisePage(day: Day, slot: Slot) {
       ),
     )
 
-  const content = [title, tools, setForm(move.id, now?.sets.length ?? 0), setTiles(move.id, now, past[0])].filter(Boolean) as Node[]
+  const content = [title, choosing && swapList(slot, move), tools, !now && past[0] && advice(slot, past[0]), setForm(day, slot, move.id, now?.sets.length ?? 0), setTiles(move.id, now, past[0]), now && nextTime(slot, now, past[0])].filter(Boolean) as Node[]
   if (next) {
     content.push(
       h('button', { class: 'card up-next', onclick: () => go(`#${day.id}/${next.id}`, true) }, h('span', { class: 'shot' }, picture(chosen(next).id, 300)), h('span', {}, h('span', { class: 'soft' }, 'التالي'), h('b', {}, next.name)), icon('next', 20)),
@@ -370,11 +396,93 @@ function exercisePage(day: Day, slot: Slot) {
   } else {
     app.replaceChildren(bar, stage.element, ...content)
   }
-  void stage.show(move.id, `${slot.name}، ${move.tool}`, info.map((m) => m.share))
+  void stage.show(move.id, `${move.name ?? slot.name}، ${move.tool}`, info.map((m) => m.share))
 }
 
+/** بدائل لنفس العضلة. الاختيار لليوم فقط، والجدول ما يتغير. */
+function swapList(slot: Slot, move: Move) {
+  const pick = (id: string | null) => () => {
+    const kept = Object.entries(state.swap).filter(([key, x]) => key !== slot.id && x.d === todayKey())
+    if (!commit({ ...state, swap: Object.fromEntries(id ? [...kept, [slot.id, { d: todayKey(), id }]] : kept) })) return
+    editing = draft = null
+    allSessions = choosing = false
+    muscle = 0
+    render()
+    scrollTo(0, 0)
+  }
+  const option = (m: Move, note: string, id: string | null) =>
+    h('li', {}, h('button', { onclick: pick(id) }, h('span', { class: 'shot' }, picture(m.id, 300)), h('span', {}, h('b', {}, m.name ?? slot.name), h('span', { class: 'soft' }, note)), icon('next', 18)))
+  const mine = movesOf(slot, week())
+  const own = mine.find((m) => m.id === state.tools[slot.id]) ?? mine[0]
+  return h(
+    'section',
+    { class: 'card swaps', 'aria-label': 'البدائل' },
+    h('p', { class: 'soft' }, 'نفس العضلة بأداة ثانية، لليوم بس. جدولك ما يتغير.'),
+    h('ul', { class: 'list' }, move !== own && option(own, `${own.tool}، تمرينك الأصلي`, null), ...swapsOf(slot, week()).filter((m) => m !== move).map((m) => option(m, m.tool, m.id))),
+  )
+}
+
+const targetOf = (slot: Slot) => state.target[slot.id] ?? repsOf(slot)
+
+/** هدف التكرارات الذي يُبنى عليه الاقتراح، ويتغير بضغطة. */
+function aim(slot: Slot, reason: string) {
+  const target = targetOf(slot)
+  return [
+    h('div', { class: 'why' }, h('p', { class: 'soft' }, reason), h('button', { class: 'aim', 'aria-expanded': String(aiming), 'aria-label': `هدفك ${target} تكرار، غيّره`, onclick: () => { aiming = !aiming; render() } }, 'هدفك ', num(target))),
+    aiming &&
+      h(
+        'div',
+        { class: 'pair', role: 'group', 'aria-label': 'هدف التكرارات' },
+        ...TARGETS.map((n) =>
+          h('button', { 'aria-pressed': String(n === target), onclick: () => { aiming = false; if (commit({ ...state, target: { ...state.target, [slot.id]: n } })) render() } }, num(n)),
+        ),
+      ),
+  ]
+}
+
+/** اقتراح اليوم من جولات المرة السابقة. */
+function advice(slot: Slot, before: store.Session) {
+  const target = targetOf(slot)
+  const next = store.advise(before.sets, target)
+  const value = String(next.up && !next.w ? next.r : next.w)
+  const id = next.w ? 'w' : 'r'
+  const use = () => {
+    draft![id] = value
+    render()
+    toast(id === 'w' ? `الوزن صار ${value} كجم` : `التكرارات صارت ${value}`)
+  }
+  const reason = next.up
+    ? next.w
+      ? `كملت ${target} في كل جولات ${next.from} كجم.`
+      : `كملت ${target} في كل الجولات.`
+    : `وصّل كل جولة ${target}، وبعدها نزيد.`
+  return h(
+    'section',
+    { class: `advice ${next.up ? 'up' : ''}`, 'aria-label': 'اقتراح الوزن' },
+    h(
+      'div',
+      { class: 'say' },
+      h('span', { class: 'what' }, next.up ? 'زد اليوم إلى ' : next.w ? 'ثبّت على ' : 'وزن جسمك، ', next.up || next.w ? h('span', {}, h('b', { class: 'num' }, value), next.w ? ' كجم' : ' تكرار') : h('span', {}, h('b', { class: 'num' }, target), ' تكرار')),
+      next.up && draft![id] !== value && h('button', { onclick: use }, 'حطه'),
+    ),
+    ...aim(slot, reason),
+  )
+}
+
+/** بعد آخر جولة: إذا اكتمل الهدف نقول له من الآن يزيد المرة الجاية. */
+function nextTime(slot: Slot, now: store.Session, before: store.Session | undefined) {
+  const next = store.advise(now.sets, targetOf(slot))
+  if (!next.up || now.sets.length < Math.max(2, before?.sets.length ?? 3)) return null
+  return h('section', { class: 'advice up' }, h('div', { class: 'say' }, h('span', { class: 'what' }, 'المرة الجاية زد إلى ', h('span', {}, h('b', { class: 'num' }, next.w || next.r), next.w ? ' كجم' : ' تكرار'))), ...aim(slot, 'كملت هدفك في كل الجولات.'))
+}
+
+const rest = new Rest(
+  (hash) => location.hash !== hash && go(hash, place().page === 'slot'),
+  (slot, seconds) => void commit({ ...state, rest: { ...state.rest, [slot]: seconds } }),
+)
+
 /** مربع رقم كبير بزرين، وفوقه لوحة أرقام الجوال عند اللمس. */
-function setForm(move: string, done: number) {
+function setForm(day: Day, slot: Slot, move: string, done: number) {
   const current = draft!
   const message = h('p', { class: 'message', role: 'alert' })
   const field = (id: 'w' | 'r', label: string, step: number, mode: string) => {
@@ -439,10 +547,13 @@ function setForm(move: string, done: number) {
     if (!commit(saved)) return
     const heaviest = before.length > 0 && w > store.best(before).w
     toast(editing ? 'انحفظ التعديل' : heaviest ? `رقم جديد: ${w} كجم، أثقل وزن لك هنا` : `انحفظت الجولة ${done + 1}`, heaviest ? 3000 : 1500)
+    const fresh = !editing
     if (editing) draft = null
     editing = null
+    if (fresh) rest.start(slot.id, `#${day.id}/${slot.id}`, `الجولة ${done + 2}`, state.rest[slot.id] ?? REST)
     render()
     app.querySelector('.set:last-of-type')?.classList.add('fresh')
+    if (fresh) document.getElementById('save')?.scrollIntoView({ block: 'nearest' })
   }
   const cancel = () => {
     editing = draft = null
@@ -472,7 +583,7 @@ const edit = (move: string, e: store.Entry) => () => {
 
 const tile = (e: store.Entry) => [e.w ? h('b', { class: 'num' }, e.w) : h('b', { class: 'word' }, 'وزن الجسم'), h('span', {}, e.w ? 'كجم × ' : '× ', num(e.r))]
 
-/** جولات اليوم، وبعدها جولات المرة السابقة خافتة كهدف. */
+/** جولات اليوم، وبعدها جولات المرة السابقة خافتة للمقارنة. */
 function setTiles(move: string, now: store.Session | undefined, before: store.Session | undefined) {
   const mine = now?.sets ?? []
   const goals = before?.sets.slice(mine.length) ?? []
@@ -484,10 +595,10 @@ function setTiles(move: string, now: store.Session | undefined, before: store.Se
   box.append(
     h('ol', { class: 'sets' },
       ...mine.map((e, i) => h('li', { class: 'set' }, h('button', { 'aria-pressed': String(editing?.t === e.t), 'aria-label': `عدّل الجولة ${i + 1}: ${e.w || 'وزن الجسم'} في ${e.r}`, onclick: edit(move, e) }, h('span', { class: 'n' }, `جولة ${i + 1}`), ...tile(e)))),
-      ...goals.map((e, i) => h('li', { class: 'goal' }, h('div', {}, h('span', { class: 'n' }, `هدف ${mine.length + i + 1}`), ...tile(e)))),
+      ...goals.map((e, i) => h('li', { class: 'goal' }, h('div', {}, h('span', { class: 'n' }, `السابقة ${mine.length + i + 1}`), ...tile(e)))),
     ),
   )
-  if (goals.length) box.append(h('p', { class: 'soft' }, `الأهداف من المرة السابقة، ${longDate(store.fromKey(before!.d))}.`))
+  if (goals.length) box.append(h('p', { class: 'soft' }, `جولات المرة السابقة، ${longDate(store.fromKey(before!.d))}.`))
   return box
 }
 
@@ -527,6 +638,7 @@ function progressPage(): Node[] {
   const known = METRICS.filter((m) => store.series(state, m.id).length)
   const last = state.body.at(-1)
   const page: Node[] = [h('header', { class: 'top' }, h('h1', {}, 'تقدمي'), last && h('p', { class: 'soft' }, `آخر إن بدي: ${fullDate(store.fromKey(last.d))}`))]
+  if (store.months(state).length) page.push(reportCard())
   if (!last) {
     page.push(
       h(
@@ -601,27 +713,113 @@ function summary(): Node[] {
   return [h('section', { class: 'verdict', 'aria-label': `التطور من ${shortDate(store.fromKey(state.body[0].d))}` }, m && block('العضلات', m, 1), fm && block('الدهون', fm, -1)), h('p', { class: 'soft since' }, `نسبة التطور من أول قياس، ${fullDate(store.fromKey(state.body[0].d))}.`)]
 }
 
+/** كل حركة في الجدول وبدائله، ومعها تمرينها. */
+const LIFTS = new Map(DAYS.flatMap((d) => d.slots.flatMap((slot) => everyMove(slot).map((move) => [move.id, { slot, move }] as const))))
+
+function liftRow(id: string, gain: store.Gain) {
+  const { slot, move } = LIFTS.get(id)!
+  const { from, to, unit, by, percent } = gain
+  const tool = !move.name && !Array.isArray(slot.moves) ? `${move.tool.split('،')[0]}: ` : ''
+  const story = unit === 'w' ? ['من ', num(from.w), ' إلى ', num(to.w), ' كجم'] : by ? [to.w ? `${to.w} كجم، من ` : 'من ', num(from.r), ' إلى ', num(to.r), ' تكرار'] : [to.w ? `${to.w} كجم × ` : 'وزن الجسم × ', num(to.r)]
+  const size = unit === 'r' ? `${amount(by)} تكرار` : percent === null ? `${amount(by)} كجم` : num(`${amount(percent)}%`)
+  return h('li', {}, h('div', {}, h('span', { class: 'shot' }, picture(id, 300)), h('span', {}, h('b', {}, move.name ?? slot.name), h('span', { class: 'soft' }, tool, ...story)), by ? h('span', { class: `change ${by > 0 ? 'better' : 'worse'}` }, icon(by > 0 ? 'up' : 'down', 16), size) : h('span', { class: 'soft' }, 'ثابت')))
+}
+
 /** تطور الأوزان: أول مرة مقابل آخر مرة. */
 function strength(): Node[] {
-  const list = DAYS.flatMap((d) => d.slots.flatMap((slot) => (Array.isArray(slot.moves) ? slot.moves : [...slot.moves.machine, ...slot.moves.free]).map((move) => ({ day: d, slot, move, growth: store.growth(state, move.id) }))))
-    .filter((x) => x.growth)
-    .sort((a, b) => b.growth!.percent - a.growth!.percent)
+  const list = [...LIFTS.keys()].map((id) => ({ id, gain: store.growth(state, id) })).filter((x) => x.gain).sort((a, b) => b.gain!.score - a.gain!.score)
   if (!list.length) return [h('section', { class: 'history' }, h('h2', {}, 'أوزانك'), h('p', { class: 'soft' }, 'سجل نفس التمرين في يومين مختلفين، ويطلع لك هنا كم زاد وزنك فيه.'))]
-  return [
+  return [h('section', { class: 'history' }, h('h2', {}, 'أوزانك'), h('p', { class: 'soft' }, 'أفضل جولة في أول مرة مقابل آخر مرة.'), h('ul', { class: 'list lifts' }, ...list.map(({ id, gain }) => liftRow(id, gain!))))]
+}
+
+// ---------------------------------------------------------------- تقرير الشهر
+
+/** في أول عشرة أيام نعرض الشهر اللي خلص، لأن قياس بدايته يكمّله. */
+function reportMonth() {
+  const now = today()
+  const last = store.dateKey(new Date(now.getFullYear(), now.getMonth() - 1, 1, 12)).slice(0, 7)
+  return now.getDate() <= 10 && store.months(state).includes(last) ? last : store.dateKey(now).slice(0, 7)
+}
+
+function reportCard() {
+  const month = reportMonth()
+  return h('button', { class: 'card due report-card', onclick: () => go(`#report/${month}`) }, icon('gym', 26), h('span', {}, h('b', {}, `تقرير ${monthName(monthDate(month))}`), h('span', { class: 'soft' }, 'أيامك وأوزانك وجسمك')), icon('next', 20))
+}
+
+function reportPage(month: string): Node[] {
+  const data = store.report(state, month)
+  const all = store.months(state)
+  const [before, after] = [all.filter((m) => m < month).at(-1), all.find((m) => m > month)]
+  const turn = (to: string | undefined, name: 'back' | 'next', label: string) => h('button', { class: 'round', 'aria-label': label, disabled: !to, onclick: () => go(`#report/${to}`, true) }, icon(name))
+  const page: Node[] = [
+    h('nav', { class: 'bar' }, h('button', { class: 'round', 'aria-label': 'رجوع', onclick: () => back('#progress') }, icon('back'))),
+    h('header', { class: 'top month' }, h('h1', {}, monthName(monthDate(month))), h('div', { class: 'months' }, h('p', { class: 'soft' }, month === todayKey().slice(0, 7) ? 'إلى اليوم' : month.slice(0, 4)), turn(before, 'back', 'الشهر السابق'), turn(after, 'next', 'الشهر التالي'))),
+  ]
+  if (data.sets) page.push(attendance(month, data.days), h('div', { class: 'verdict' }, h('div', {}, h('b', { class: 'num' }, data.sets), h('span', {}, data.sets >= 3 && data.sets <= 10 ? 'جولات' : 'جولة')), h('div', {}, h('b', { class: 'num' }, data.volume >= 1000 ? Math.round(data.volume / (data.volume < 100_000 ? 100 : 1000)) / (data.volume < 100_000 ? 10 : 1) : data.volume), h('span', {}, data.volume >= 1000 ? 'طن رفعتها' : 'كجم رفعتها'))))
+  else page.push(h('p', { class: 'card soft' }, month === todayKey().slice(0, 7) ? 'ما سجلت تمارين هذا الشهر إلى الآن.' : 'ما سجلت تمارين في هذا الشهر.'))
+  page.push(bodyReport(month, data.from, data.to))
+  const lifts = data.lifts.filter((l) => LIFTS.has(l.move))
+  if (data.sets) {
+    const tally = [['زادت', lifts.filter((l) => l.by > 0).length], ['ثبتت', lifts.filter((l) => !l.by).length], ['نزلت', lifts.filter((l) => l.by < 0).length]].filter(([, n]) => n) as [string, number][]
+    page.push(
+      h(
+        'section',
+        { class: 'history' },
+        h('h2', {}, 'أوزانك'),
+        h('p', { class: 'soft' }, lifts.length ? `${tally.map(([word, n]) => `${word} في ${counted(n, 'تمرين', 'تمرينين', 'تمارين')}`).join('، ')}.` : 'كرر أي تمرين مرة ثانية هذا الشهر، ويطلع لك هنا كم تطورت فيه.'),
+        lifts.length > 0 && h('ul', { class: 'list lifts' }, ...(allLifts ? lifts : lifts.slice(0, 5)).map((l) => liftRow(l.move, l))),
+        !allLifts && lifts.length > 5 && h('button', { class: 'big plain', onclick: () => { allLifts = true; render() } }, `كل التمارين (${lifts.length})`),
+      ),
+    )
+  }
+  return page
+}
+
+/** أيام التمرين رقما وتقويما، ومعها عدد أيام الجدول من أول يوم سجل فيه. */
+function attendance(month: string, days: string[]) {
+  const start = monthDate(month)
+  const length = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate()
+  const first = Object.values(state.log).flat().reduce((d, e) => (e.d < d ? e.d : d), '9999')
+  const dates = Array.from({ length }, (_, i) => new Date(start.getFullYear(), start.getMonth(), i + 1, 12))
+  const planned = dates.filter((date) => {
+    const key = store.dateKey(date)
+    return key >= first && (key < todayKey() || days.includes(key)) && DAYS[date.getDay()].slots.length
+  }).length
+  return h(
+    'section',
+    { class: 'attendance' },
+    h('p', {}, h('b', { class: 'num' }, days.length), h('span', {}, days.length >= 3 && days.length <= 10 ? 'أيام تمرين' : 'يوم تمرين', planned >= days.length && h('span', {}, `من ${planned} في جدولك`))),
     h(
+      'div',
+      { class: 'calendar', role: 'img', 'aria-label': `أيام التمرين: ${days.map((d) => fullDate(store.fromKey(d))).join('، ')}` },
+      ...[...'حنثرخجس'].map((letter) => h('span', { class: 'head' }, letter)),
+      ...dates.map((date, i) => h('span', { class: ['num', days.includes(store.dateKey(date)) && 'on'].filter(Boolean).join(' '), style: i === 0 && `grid-column-start:${date.getDay() + 1}` }, i + 1)),
+    ),
+  )
+}
+
+function bodyReport(month: string, from?: store.Body, to?: store.Body) {
+  const next = monthName(new Date(monthDate(month).getFullYear(), monthDate(month).getMonth() + 1, 1, 12))
+  if (!from || !to) {
+    const open = month >= reportMonth()
+    return h(
       'section',
       { class: 'history' },
-      h('h2', {}, 'أوزانك'),
-      h('p', { class: 'soft' }, 'أفضل جولة في أول مرة مقابل آخر مرة.'),
-      h(
-        'ul',
-        { class: 'list lifts' },
-        ...list.map(({ slot, move, growth }) =>
-          h('li', {}, h('div', {}, h('span', { class: 'shot' }, picture(move.id, 300)), h('span', {}, h('b', {}, slot.name), h('span', { class: 'soft' }, 'من ', num(growth!.from.w), ' إلى ', num(growth!.to.w), ' كجم')), growth!.by ? h('span', { class: `change ${growth!.by > 0 ? 'better' : 'worse'}` }, icon(growth!.by > 0 ? 'up' : 'down', 16), num(`${amount(growth!.percent)}%`)) : h('span', { class: 'soft' }, 'ثابت'))),
-        ),
-      ),
-    ),
-  ]
+      h('h2', {}, 'جسمك'),
+      h('p', { class: 'soft' }, !open ? 'ما فيه قياسين نقارن بينهم في هذا الشهر.' : from ? `عندك قياس ${shortDate(store.fromKey(from.d))}. قس أول ${next}، ويطلع لك هنا كم تغير عضلك ودهونك.` : 'أضف قياس إن بدي، وأول الشهر الجاي قياس ثاني، ويطلع لك هنا كم تغير عضلك ودهونك.'),
+      open && h('button', { class: 'big plain', onclick: () => go('#body') }, icon('plus', 20), 'أضف قياس'),
+    )
+  }
+  const fat: Metric = from.v.fm !== undefined && to.v.fm !== undefined ? 'fm' : 'f'
+  const blocks = (['m', fat, 'w'] as Metric[]).flatMap((id) => {
+    const [a, b] = [from.v[id], to.v[id]]
+    if (a === undefined || b === undefined) return []
+    const info = metric(id)
+    const by = Math.round((b - a) * 100) / 100
+    const name = id === 'm' ? 'العضلات' : id === 'w' ? 'الوزن' : 'الدهون'
+    return [h('div', { class: info.good && Math.sign(by) === info.good ? 'win' : '' }, h('b', { class: 'num' }, `${by > 0 ? '+' : by < 0 ? '−' : ''}${amount(by)}`), h('span', {}, `${name} (${info.unit})`), h('span', { class: 'soft' }, 'من ', num(a), ' إلى ', num(b)))]
+  })
+  return h('section', { class: 'history' }, h('h2', {}, 'جسمك'), h('p', { class: 'soft' }, `من ${shortDate(store.fromKey(from.d))} إلى ${shortDate(store.fromKey(to.d))}.`), blocks.length ? h('div', { class: 'verdict' }, ...blocks) : h('p', { class: 'soft' }, 'القياسين ما فيهم أرقام مشتركة.'))
 }
 
 // ---------------------------------------------------------------- قياس إن بدي
@@ -822,6 +1020,7 @@ async function restore(input: HTMLInputElement) {
 let shownDay = todayKey()
 
 async function start() {
+  document.body.append(rest.element)
   tabs.append(tabButton('', 'gym', 'تماريني'), tabButton('#progress', 'chart', 'تقدمي'), tabButton('#settings', 'box', 'نسختك'))
   try {
     state = store.load(localStorage)

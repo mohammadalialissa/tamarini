@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { DAYS, MUSCLES, allMoves, alternates, movesOf } from '../src/plan.ts'
+import { DAYS, MUSCLES, SWAPS, allMoves, alternates, everyMove, movesOf, swapsOf } from '../src/plan.ts'
 import { joinPieces, readSheet } from '../src/inbody.ts'
 import * as store from '../src/store.ts'
 
@@ -117,6 +117,78 @@ test('InBody: one measurement a date, progress, and the monthly reminder', () =>
   assert.equal(store.unmeasure(s, '2027-01-02').body.length, 2)
   assert.deepEqual(store.parse('{"v":1,"log":{}}').body, []) // سجل قديم بدون قياسات
   assert.throws(() => store.parse('{"v":1,"log":{},"body":[{"d":"2027-01-01","v":{"w":-4}}]}'))
+})
+
+test('a busy machine has another move for the same muscle, and no move is in two exercises of one day', () => {
+  const moves = JSON.parse(read('moves.json').toString())
+  const slots = DAYS.flatMap((d) => d.slots)
+  for (const id of Object.keys(SWAPS)) assert.ok(slots.some((s) => s.id === id), id)
+  for (const day of DAYS) {
+    const ids = day.slots.flatMap((s) => everyMove(s).map((m) => m.id))
+    assert.equal(new Set(ids).size, ids.length, day.id)
+    for (const slot of day.slots) {
+      for (const week of ['machine', 'free'] as const) {
+        assert.ok(swapsOf(slot, week).length, `${slot.id} ${week}`)
+        assert.ok(!swapsOf(slot, week).some((m) => movesOf(slot, week).includes(m)))
+      }
+      // أهم عضلة في التمرين لازم تكون شغالة بقوة في كل بديل.
+      const main = slot.id === 'glutes' ? 'Glutes' : moves[everyMove(slot)[0].id].muscles[0].name
+      for (const { id } of everyMove(slot)) assert.ok(moves[id].muscles.some((m: { name: string; share: number }) => m.name === main && m.share >= 0.9), `${id}: ${main}`)
+    }
+  }
+})
+
+test('the next weight goes up only when every heavy set reached the target', () => {
+  const sets = (...x: [number, number][]) => x.map(([w, r], t) => ({ t, d: '2027-01-03', w, r }))
+  const next = (target: number, ...x: [number, number][]) => { const a = store.advise(sets(...x), target); return [a.up, a.w, a.r] }
+  assert.deepEqual(next(12, [60, 12], [60, 13], [60, 12]), [true, 62.5, 12])
+  assert.deepEqual(next(12, [60, 12], [60, 12], [60, 11]), [false, 60, 12])
+  assert.deepEqual(next(10, [60, 12], [60, 12], [60, 11]), [true, 62.5, 10])
+  assert.deepEqual(next(12, [40, 8], [60, 12]), [true, 62.5, 12]) // إحماء أخف
+  assert.deepEqual(next(12, [60, 12], [70, 8]), [false, 70, 12])
+  assert.deepEqual(next(12, [8, 12]), [true, 9, 12])
+  assert.deepEqual(next(12, [140, 12]), [true, 145, 12])
+  assert.deepEqual(next(15, [0, 15], [0, 17]), [true, 0, 17])
+  assert.deepEqual(next(15, [0, 15], [0, 9]), [false, 0, 15])
+})
+
+test('the monthly report: training days, lifts against the last time before the month, and the InBody pair', () => {
+  let s = store.empty()
+  const set = (move: string, w: number, r: number, m: number, d: number) => (s = store.add(s, move, w, r, at(m > 10 ? 2026 : 2027, m, d)))
+  set('a', 40, 10, 11, 29); set('a', 45, 10, 12, 6); set('a', 50, 8, 12, 20); set('a', 50, 9, 12, 20)
+  set('b', 20, 10, 12, 7); set('b', 20, 12, 12, 21)
+  set('c', 0, 10, 12, 7)
+  set('d', 60, 10, 11, 30)
+  s = store.measure(s, { d: '2026-12-02', v: { w: 80, m: 34 } })
+  let r = store.report(s, '2026-12')
+  assert.deepEqual([r.days, r.sets, r.volume], [['2026-12-06', '2026-12-07', '2026-12-20', '2026-12-21'], 6, 450 + 400 + 450 + 200 + 240])
+  assert.deepEqual(r.lifts.map((l) => [l.move, l.unit, l.by, l.percent]), [['a', 'w', 10, 25], ['b', 'r', 2, 20]])
+  assert.deepEqual([r.from?.d, r.to], ['2026-12-02', undefined])
+  s = store.measure(s, { d: '2027-01-03', v: { w: 79, m: 34.6 } })
+  r = store.report(s, '2026-12')
+  assert.deepEqual([r.from?.d, r.to?.d], ['2026-12-02', '2027-01-03'])
+  assert.deepEqual([store.bodyIn(s, '2027-01').from?.d, store.bodyIn(s, '2027-01').to], ['2027-01-03', undefined])
+  s = store.measure(s, { d: '2027-02-20', v: { w: 78 } })
+  assert.deepEqual([store.bodyIn(s, '2027-02').from?.d, store.bodyIn(s, '2027-02').to?.d], ['2027-01-03', '2027-02-20'])
+  assert.deepEqual(store.bodyIn(s, '2026-10'), { from: undefined, to: undefined })
+  assert.deepEqual(store.months(s), ['2026-11', '2026-12', '2027-01', '2027-02'])
+  assert.deepEqual([store.report(s, '2027-02').days, store.report(s, '2027-02').lifts], [[], []])
+  assert.deepEqual(store.report(store.empty(), '2026-12').sets, 0)
+})
+
+test('growth falls back to reps when the weight is the same, and has no percent from body weight', () => {
+  const e = (w: number, r: number) => ({ t: 1, d: '2027-01-03', w, r })
+  assert.deepEqual([store.gain(e(60, 8), e(60, 11)).unit, store.gain(e(60, 8), e(60, 11)).by], ['r', 3])
+  assert.deepEqual([store.gain(e(0, 8), e(10, 8)).by, store.gain(e(0, 8), e(10, 8)).percent], [10, null])
+  assert.ok(store.gain(e(0, 10), e(0, 12)).score > 0 && store.gain(e(60, 10), e(55, 10)).score < 0)
+})
+
+test('swaps, targets and rest lengths are kept, and an old or odd log still opens', () => {
+  const s = { ...store.empty(), swap: { pulldown: { d: '2027-01-06', id: 'pull-ups' } }, target: { pulldown: 10 }, rest: { pulldown: 120 } }
+  assert.deepEqual(store.parse(JSON.stringify(s)), s)
+  assert.deepEqual(store.merge(store.empty(), s).target, { pulldown: 10 })
+  assert.deepEqual(store.merge(store.empty(), s).swap, {})
+  assert.deepEqual(store.parse('{"v":1,"log":{},"swap":{"a":1},"target":{"a":"x","b":0,"c":12},"rest":{"a":9999}}'), { ...store.empty(), target: { c: 12 } })
 })
 
 test('growth compares the first and the latest workout', () => {

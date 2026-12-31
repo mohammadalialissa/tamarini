@@ -33,6 +33,8 @@ const ICONS = {
   slow: 'M12 7v5l3.5 2M12 3a9 9 0 1 0 9 9',
   gym: 'M7 7v10M17 7v10M3.5 9.5v5M20.5 9.5v5M7 12h10',
   chart: 'M4 18l5.5-6 4 3.5L20 7M15 7h5v5',
+  close: 'M6 6l12 12M18 6L6 18',
+  swap: 'M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4',
   box: 'M4 8h16v11H4zM3 4.5h18V8H3zM10 12h4',
 }
 

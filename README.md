@@ -3,6 +3,8 @@
 تطبيق ويب للآيفون يعرض جدول التمارين مع مجسم ثلاثي الأبعاد، ويسجل الأوزان والتكرارات وقياسات InBody على الجوال.
 
 - الجدول في `src/plan.ts`. بعد تغييره شغّل `npm run data` لتنزيل الحركات الجديدة، ثم `node --experimental-strip-types scripts/images.mjs` لرسم صورها (يحتاج Playwright).
+- بدائل التمرين المشغول في `SWAPS` داخل نفس الملف، وليست من الجدول: تُختار ليوم واحد.
+- مؤقت الراحة في `src/rest.ts`، وحساب الوزن المقترح (`advise`) وتقرير الشهر (`report`) في `src/store.ts`.
 - `npm install` ثم `npm test` ثم `npm run build`. الناتج في `dist/`، ملفات ثابتة تعمل من أي مسار على HTTPS.
 - النشر على Vercel من فرع `main`، وإعداداته في `vercel.json`.
 - السجل في localStorage على الجهاز، ولا يُرسل لأي مكان.

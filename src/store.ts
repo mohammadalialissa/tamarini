@@ -23,6 +23,11 @@ export interface State {
   week: { start: string; type: WeekType } | null
   /** الأداة المختارة في الأسبوع الحر لكل تمرين. */
   tools: Record<string, string>
+  /** بديل التمرين المشغول، ليوم واحد. */
+  swap: Record<string, { d: string; id: string }>
+  /** هدف التكرارات ومدة الراحة بالثواني، لكل تمرين غيّرهما المستخدم. */
+  target: Record<string, number>
+  rest: Record<string, number>
   log: Record<string, Entry[]>
   /** قياس واحد لكل تاريخ، من الأقدم للأحدث. */
   body: Body[]
@@ -31,9 +36,10 @@ export interface State {
 export const KEY = 'tamarini'
 export const MAX_WEIGHT = 1000
 export const MAX_REPS = 999
+export const MAX_REST = 600
 const DAY = 86_400_000
 
-export const empty = (): State => ({ v: 1, week: null, tools: {}, log: {}, body: [] })
+export const empty = (): State => ({ v: 1, week: null, tools: {}, swap: {}, target: {}, rest: {}, log: {}, body: [] })
 
 const two = (n: number) => String(n).padStart(2, '0')
 export const dateKey = (date: Date) => `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`
@@ -146,12 +152,60 @@ export function latest(state: State, id: Metric) {
   return { ...last, sinceLast: before ? change(before.value, last.value) : null, sinceFirst: before ? change(all[0].value, last.value) : null, first: all[0].d }
 }
 
-/** أول وأحدث أفضل وزن لتمرين لُعب في يومين أو أكثر. */
+/** الفرق بين جولتين: بالوزن، وإذا تساوى فبالتكرارات. */
+export function gain(from: Entry, to: Entry) {
+  const power = (e: Entry) => (e.w || 1) * (1 + e.r / 30)
+  const score = power(to) / power(from) - 1
+  if (from.w === to.w) return { from, to, score, unit: 'r' as const, ...change(from.r, to.r) }
+  if (!from.w) return { from, to, score, unit: 'w' as const, by: to.w, percent: null }
+  return { from, to, score, unit: 'w' as const, ...change(from.w, to.w) }
+}
+export type Gain = ReturnType<typeof gain>
+
+/** أول وأحدث أفضل جولة لتمرين لُعب في يومين أو أكثر. */
 export function growth(state: State, move: string) {
   const all = sessions(state, move)
-  if (all.length < 2) return null
-  const [first, last] = [best(all.at(-1)!.sets), best(all[0].sets)]
-  return { from: first, to: last, ...change(first.w || 1, last.w || 1) }
+  return all.length < 2 ? null : gain(best(all.at(-1)!.sets), best(all[0].sets))
+}
+
+/**
+ * اقتراح المرة الجاية من جولات مرة سابقة. إذا وصلت كل جولات أثقل وزن هدف التكرارات يزيد الوزن،
+ * أو التكرارات في وزن الجسم. وإلا يبقى الوزن حتى يكتمل الهدف. الجولات الأخف إحماء فلا تُحسب.
+ */
+export function advise(sets: Entry[], target: number) {
+  const { w } = best(sets)
+  const low = Math.min(...sets.filter((e) => e.w === w).map((e) => e.r))
+  if (low < target) return { up: false, w, r: target, from: w }
+  return w ? { up: true, w: w + (w < 10 ? 1 : w < 100 ? 2.5 : 5), r: target, from: w } : { up: true, w, r: low + 2, from: w }
+}
+
+const monthOf = (d: string) => d.slice(0, 7)
+const nextMonth = (month: string) => {
+  const [y, m] = month.split('-').map(Number)
+  return dateKey(new Date(y, m, 1, 12)).slice(0, 7)
+}
+
+/** الأشهر التي فيها جولات أو قياس، من الأقدم للأحدث. */
+export const months = (state: State) => [...new Set([...Object.values(state.log).flatMap((list) => list.map((e) => monthOf(e.d))), ...state.body.map((b) => monthOf(b.d))])].sort()
+
+/** قياسا بداية الشهر ونهايته. قياس أول عشرة أيام من الشهر التالي يُحسب نهاية لهذا الشهر. */
+export function bodyIn(state: State, month: string): { from?: Body; to?: Body } {
+  const inside = state.body.filter((b) => b.d >= month && b.d <= `${nextMonth(month)}-10`)
+  const from = inside.find((b) => b.d <= `${month}-10`) ?? state.body.filter((b) => b.d < month).at(-1) ?? inside[0]
+  const to = inside.at(-1)
+  return { from, to: to && from && to.d > from.d ? to : undefined }
+}
+
+export function report(state: State, month: string) {
+  const all = Object.values(state.log).flat().filter((e) => monthOf(e.d) === month)
+  const lifts = Object.keys(state.log).flatMap((move) => {
+    const past = sessions(state, move)
+    const inside = past.filter((s) => monthOf(s.d) === month)
+    // المقارنة بآخر مرة قبل الشهر، وإذا ما فيه فبأول مرة داخله.
+    const before = past.find((s) => s.d < month) ?? inside.at(-1)
+    return inside.length && before !== inside[0] ? [{ move, ...gain(best(before!.sets), best(inside[0].sets)) }] : []
+  })
+  return { days: [...new Set(all.map((e) => e.d))].sort(), sets: all.length, volume: volume(all), lifts: lifts.sort((a, b) => b.score - a.score), ...bodyIn(state, month) }
 }
 
 export const volume = (sets: Entry[]) => Math.round(sets.reduce((n, e) => n + e.w * e.r, 0))
@@ -192,6 +246,13 @@ export function parse(text: string): State {
   if (isObject(data.tools)) {
     for (const [slot, id] of Object.entries(data.tools)) if (typeof id === 'string') state.tools[slot] = id
   }
+  if (isObject(data.swap)) {
+    for (const [slot, x] of Object.entries(data.swap)) if (isObject(x) && typeof x.d === 'string' && typeof x.id === 'string') state.swap[slot] = { d: x.d, id: x.id }
+  }
+  for (const [name, most] of [['target', MAX_REPS], ['rest', MAX_REST]] as const) {
+    const saved = data[name]
+    if (isObject(saved)) for (const [slot, n] of Object.entries(saved)) if (Number.isInteger(n) && (n as number) >= 1 && (n as number) <= most) state[name][slot] = n as number
+  }
   const week = data.week
   if (isObject(week) && typeof week.start === 'string' && /^\d{4}-\d\d-\d\d$/.test(week.start)) {
     if (week.type === 'machine' || week.type === 'free') state.week = { start: week.start, type: week.type }
@@ -208,7 +269,7 @@ export function merge(current: State, backup: State): State {
   }
   const dates = new Set(current.body.map((b) => b.d))
   const body = [...current.body, ...backup.body.filter((b) => !dates.has(b.d))].sort(byDate)
-  return { v: 1, week: current.week ?? backup.week, tools: { ...backup.tools, ...current.tools }, log, body }
+  return { v: 1, week: current.week ?? backup.week, tools: { ...backup.tools, ...current.tools }, swap: current.swap, target: { ...backup.target, ...current.target }, rest: { ...backup.rest, ...current.rest }, log, body }
 }
 
 export const count = (state: State) => Object.values(state.log).reduce((n, list) => n + list.length, 0)

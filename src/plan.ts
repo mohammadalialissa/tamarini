@@ -7,6 +7,8 @@ export interface Move {
   id: string
   /** الأداة، كما تظهر في التطبيق. */
   tool: string
+  /** اسم البديل، إذا كان غير اسم التمرين. */
+  name?: string
 }
 
 export interface Slot {
@@ -27,6 +29,7 @@ export interface Day {
 }
 
 const one = (id: string, tool: string): Move[] => [{ id, tool }]
+const swap = (id: string, name: string, tool: string): Move => ({ id, name, tool })
 
 /** من الأحد إلى السبت، بنفس ترتيب Date.getDay(). */
 export const DAYS: Day[] = [
@@ -161,6 +164,30 @@ export const DAYS: Day[] = [
   { id: 'sat', name: 'السبت', title: '', slots: [] },
 ]
 
+/**
+ * بدائل يعرضها التطبيق إذا كان الجهاز مشغولا. ليست من الجدول: تُستخدم ليوم واحد وبطلب المستخدم.
+ * التمرين المتناوب له بديل جاهز من الأسبوع الثاني، فلا يُكتب هنا إلا الزائد عليه.
+ */
+export const SWAPS: Record<string, Move[]> = {
+  'leg-extension': [swap('dumbbell-goblet-squat', 'قوبلت سكوات', 'دمبل')],
+  'leg-press': [swap('machine-hack-squat', 'هاك سكوات', 'جهاز'), swap('smith-machine-squat', 'سكوات سميث', 'سميث')],
+  glutes: [swap('machine-hip-thrust', 'دفع الحوض', 'جهاز'), swap('cable-kickback', 'رفس خلفي', 'كيبل')],
+  'leg-curl': [swap('lying-leg-curl', 'رفرفة خلفية نايم', 'جهاز'), swap('dumbbell-leg-curl', 'رفرفة خلفية بالدمبل', 'دمبل')],
+  adduction: [swap('dumbbell-sumo-squat', 'سكوات سومو', 'دمبل')],
+  abduction: [swap('cable-hip-abduction', 'رفع الرجل للجنب', 'كيبل'), swap('bodyweight-hip-abduction', 'رفع الرجل على الجنب', 'بدون جهاز')],
+  calves: [swap('machine-seated-calf-raise', 'بطات جالس', 'جهاز'), swap('dumbbell-single-leg-calf-raise', 'بطات برجل وحدة', 'دمبل')],
+  abs: [swap('machine-crunch', 'كرنش جهاز', 'جهاز'), swap('reverse-crunch', 'كرنش عكسي', 'بدون جهاز')],
+  'chest-fly': [swap('cable-pec-fly', 'تفتيح كيبل', 'كيبل')],
+  pulldown: [swap('machine-pulldown', 'سحب علوي', 'جهاز'), swap('pull-ups', 'عقلة', 'وزن الجسم')],
+  't-bar': [swap('barbell-bent-over-row', 'سحب بار منحني', 'بار'), swap('chest-supported-dumbbell-row', 'سحب دمبل على البنش', 'دمبل')],
+  'cable-row': [swap('machine-neutral-row', 'سحب جهاز', 'جهاز'), swap('dumbbell-row-unilateral', 'سحب دمبل بيد وحدة', 'دمبل')],
+  'lower-back': [swap('machine-back-extension', 'ظهر سفلي جالس', 'جهاز')],
+  shrug: [swap('barbell-shrug', 'شراق بار', 'بار'), swap('smith-machine-standing-shrugs', 'شراق سميث', 'سميث')],
+  'knee-raise': [swap('hanging-knee-raises', 'رفع الركب معلّق', 'عقلة'), swap('lying-straight-leg-raise', 'رفع الرجلين نايم', 'بدون جهاز')],
+  'biceps-dumbbell': [swap('dumbbell-curl', 'باي دمبل واقف', 'دمبل'), swap('bayesian-curl', 'باي كيبل من ورا', 'كيبل')],
+  'biceps-machine': [swap('cable-bar-curl', 'باي كيبل', 'كيبل'), swap('ez-bar-curl', 'باي بار زجزاج', 'بار زجزاج')],
+}
+
 export const MUSCLES: Record<string, string> = {
   Quads: 'الفخذ الأمامي',
   Glutes: 'المؤخرة',
@@ -188,5 +215,13 @@ export const movesOf = (slot: Slot, week: WeekType) => (Array.isArray(slot.moves
 
 export const alternates = (day: Day) => day.slots.some((slot) => !Array.isArray(slot.moves))
 
-export const allMoves = () =>
-  DAYS.flatMap((day) => day.slots.flatMap((s) => (Array.isArray(s.moves) ? s.moves : [...s.moves.machine, ...s.moves.free])))
+/** كل حركة قد تُسجل تحت هذا التمرين: الجدول بأسبوعيه ثم البدائل. */
+export const everyMove = (slot: Slot): Move[] => [...(Array.isArray(slot.moves) ? slot.moves : [...slot.moves.machine, ...slot.moves.free]), ...(SWAPS[slot.id] ?? [])]
+
+/** ما يحل محل تمرين هذا الأسبوع إذا كان مشغولا. */
+export const swapsOf = (slot: Slot, week: WeekType) => everyMove(slot).filter((m) => !movesOf(slot, week).includes(m))
+
+/** هدف التكرارات إذا لم يغيره المستخدم: البطن والبطات والسواعد أعلى من غيرها. */
+export const repsOf = (slot: Slot) => (['calves', 'abs', 'knee-raise', 'forearms'].includes(slot.id) ? 15 : 12)
+
+export const allMoves = () => DAYS.flatMap((day) => day.slots.flatMap(everyMove))
