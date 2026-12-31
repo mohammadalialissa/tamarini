@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { DAYS, MUSCLES, SWAPS, allMoves, alternates, everyMove, movesOf, swapsOf } from '../src/plan.ts'
 import { joinPieces, readSheet } from '../src/inbody.ts'
+import { readFigures } from '../src/segments.ts'
 import * as store from '../src/store.ts'
 
 const data = new URL('../data/', import.meta.url)
@@ -276,12 +277,63 @@ test('reads a long body-composition receipt by the order of its lines, and leave
     put(1690, [981, 'الطول']), put(1870, [784, 'السمنة'], [1018, 'معدل']), put(2245, [45, 'الصحية'], [293, 'النتيجة'], [565, '77']), put(2620, [757, '81.3kg:الوزن']), put(2710, [160, '34.1kg'], [411, 'العضلات'], [690, 'العظمي']),
     put(2900, [597, '19.2kg:الدهون'], [1088, 'وزن']), put(2990, [598, '56.4%'], [783, 'المياه'], [1067, 'نسبة']), put(3080, [746, '14.6'], [988, 'بروتين']), put(3540, [384, '11.3'], [600, 'المخزنة'], [836, 'الدهون']), put(3636, [389, '1725'], [953, 'حرق']),
   ].flat()
-  const { values, unsure, date } = readSheet(english, arabic)
+  const { values, unsure, date, parts, doubt } = readSheet(english, arabic)
+  // سطر الرجل اليسار ما انقرأ، فما نخترع له رقما، وما قرأه المحرك مرة وحدة ينطلب مراجعته.
+  assert.deepEqual(parts, { 'm-ra': 3.3, 'm-la': 3.2, 'm-t': 30.1, 'm-rl': 11.8, 'fp-ra': 16.9, 'fp-la': 17.2 })
+  assert.deepEqual(doubt, Object.keys(parts))
   assert.deepEqual(values, { w: 81.3, m: 34.1, f: 23.6, fm: 19.2, ffm: 62.1, score: 77, vf: 11.3, bmr: 1725, bmi: 25.7, water: 45.9, protein: 14.6 })
   assert.deepEqual(unsure, ['score'])
   assert.equal(date, '2026-12-03')
   // قائمة أوزان عادية ليست إيصال قياس.
   assert.deepEqual(readSheet([put(10, [10, '20kg']), put(40, [10, '25kg']), put(70, [10, '30kg']), put(100, [10, '15kg'])].flat()).values, {})
+})
+
+/** مجسم واحد من ورقة InBody: الكيلو وتحته النسبة. العمود الأول يسار الصفحة. */
+const figure = (x: number, [la, ra, t, ll, rl]: [string, string][], y = 1376) =>
+  ([[la, 0, 0], [ra, 228, 0], [t, 110, 120], [ll, 0, 240], [rl, 228, 240]] as const).flatMap(([[kg, percent], dx, dy]) => [...put(y + dy, [x + dx, kg]), ...put(y + dy + 38, [x + dx, percent])])
+
+test('reads muscle and fat of each body part, and tells the two figures and the two sides apart', () => {
+  const muscle: [string, string][] = [['2.95kg', '88.5%'], ['3.14kg', '94.2%'], ['26.1kg', '94.9%'], ['9.28kg', '99.9%'], ['9.30kg', '100.1%']]
+  const fat: [string, string][] = [['1.4kg', '190.1%'], ['1.3kg', '176.6%'], ['10.1kg', '194.9%'], ['3.1kg', '155.1%'], ['3.0kg', '150.1%']]
+  const names = (right: number, left: number) => put(1500, [right, 'يمين'], [left, 'يسار'])
+  const page = [...figure(110, muscle), ...figure(600, fat), ...put(1455, [596, '250'], [824, '250'])]
+  const whole = { ffm: 60.5, fm: 19.6 }
+  const { parts, doubt } = readFigures([[...page, ...names(420, 20)]], whole)
+  assert.deepEqual(parts, {
+    'm-ra': 3.14, 'mi-ra': 94.2, 'm-la': 2.95, 'mi-la': 88.5, 'm-t': 26.1, 'mi-t': 94.9, 'm-rl': 9.3, 'mi-rl': 100.1, 'm-ll': 9.28, 'mi-ll': 99.9,
+    'f-ra': 1.3, 'fi-ra': 176.6, 'f-la': 1.4, 'fi-la': 190.1, 'f-t': 10.1, 'fi-t': 194.9, 'f-rl': 3, 'fi-rl': 150.1, 'f-ll': 3.1, 'fi-ll': 155.1,
+  })
+  // الأطراف تؤكد بعضها، والجذع ما له مقابل فيحتاج قراءة ثانية.
+  assert.deepEqual(doubt, ['m-t', 'mi-t', 'f-t', 'fi-t'])
+  assert.deepEqual(readFigures([page, page], whole).doubt, [])
+  // رقم انقرأ غلط يكسر التناسب بين اليمين واليسار.
+  const wrong = readFigures([page.map((w) => (w.text === '94.2%' ? { ...w, text: '84.2%' } : w))], whole)
+  assert.ok(wrong.doubt.includes('mi-ra') && wrong.doubt.includes('m-ra'))
+  // ورقة مطبوعة بالعكس: يمين صاحبها يسار الصفحة.
+  const flipped = readFigures([[...page, ...names(20, 420)]], whole)
+  assert.equal(flipped.parts['m-la'], 3.14)
+  // ذراع ما انقرأت تبقى فاضية، وصفحة بلا مجسم ما يطلع منها شيء.
+  const partial = readFigures([page.filter((w) => w.text !== '2.95kg')], whole).parts
+  assert.ok(partial['m-la'] === undefined && partial['m-t'] === 26.1)
+  assert.deepEqual(readFigures([put(10, [10, '20.5kg'], [300, '25.5kg'])], whole), { parts: {}, doubt: [] })
+})
+
+test('body parts are saved, backed up, and compared only with the same kind of sheet', () => {
+  const inbody = (d: string, kg: number) => ({ d, v: { w: 80, m: 34 }, p: { 'm-ra': kg, 'mi-ra': 94 } })
+  const receipt = { d: '2026-11-20', v: { w: 81 }, p: { 'm-ra': 3.6, 'fp-ra': 17 } }
+  const s = [inbody('2026-11-02', 3), receipt, inbody('2026-12-02', 3.1), { d: '2026-12-20', v: { w: 79 } }].reduce(store.measure, store.empty())
+  const found = store.figureOf(s)!
+  assert.equal(found.now.d, '2026-12-02')
+  assert.equal(found.before?.d, '2026-11-02')
+  assert.equal(found.own, false)
+  assert.deepEqual(store.parse(JSON.stringify(s)), s)
+  assert.deepEqual(store.merge(store.empty(), s), s)
+  assert.throws(() => store.parse(JSON.stringify({ ...s, body: [{ d: '2026-12-02', v: { w: 80 }, p: { 'm-ra': 900 } }] })))
+  assert.equal(store.figureOf(store.measure(store.empty(), { d: '2026-12-20', v: { w: 79 } })), null)
+  assert.deepEqual(store.joinParts({ 'm-ra': 3, 'mi-ra': 94 }, { 'm-la': 2.9 }), { 'm-ra': 3, 'mi-ra': 94, 'm-la': 2.9 })
+  assert.deepEqual(store.joinParts({ 'm-ra': 3, 'mi-ra': 94 }, receipt.p), receipt.p)
+  assert.deepEqual(store.joinParts(receipt.p, {}), receipt.p)
+  assert.deepEqual(store.muscleShare(s), { value: 42.5, sinceLast: { by: 0, percent: 0 } })
 })
 
 test('joins letters that a PDF stores one by one, Arabic from right to left', () => {

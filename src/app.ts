@@ -1,6 +1,8 @@
 import { lineChart } from './chart.ts'
 import { h, icon } from './dom.ts'
+import { segments, type Side } from './figure.ts'
 import { METRICS, metric, type Info, type Metric, type Reading } from './inbody.ts'
+import { CELLS, LAYERS, PARTS, type Cell, type Layer, type Parts } from './segments.ts'
 import { download, installed, isApplePhone, progress, register } from './offline.ts'
 import { DAYS, MUSCLES, alternates, everyMove, movesOf, repsOf, swapsOf, type Day, type Move, type Slot, type WeekType } from './plan.ts'
 import { Rest } from './rest.ts'
@@ -27,6 +29,7 @@ let aiming = false
 let allLifts = false
 let muscle = 0
 let shownMetric: Metric = 'm'
+let shownSide: Side = 'muscle'
 interface Sheet { photo: string; reading: Reading | null; percent: number; failed: '' | 'locked' | 'unreadable' }
 let sheet: Sheet | null = null
 
@@ -635,17 +638,21 @@ function pastSessions(move: string, past: store.Session[]): Node[] {
 const amount = (n: number) => String(Math.abs(n))
 
 /** مثبت بسهم وكلمة، لا باللون وحده. */
-function changeLine(info: Info, change: store.Change | null) {
+function changeLine(info: Info, change: store.Change | null, text = change ? `${amount(change.percent)}%` : '', unit = '') {
   if (!change) return h('span', { class: 'soft' }, 'أول قياس')
   if (!change.by) return h('span', { class: 'soft' }, 'ما تغير')
   const better = info.good && Math.sign(change.by) === info.good
-  return h('span', { class: `change ${info.good ? (better ? 'better' : 'worse') : ''}` }, icon(change.by > 0 ? 'up' : 'down', 16), num(`${amount(change.percent)}%`))
+  return h('span', { class: `change ${info.good ? (better ? 'better' : 'worse') : ''}` }, icon(change.by > 0 ? 'up' : 'down', 16), h('span', {}, num(text), unit))
 }
 
 function progressPage(): Node[] {
   const known = METRICS.filter((m) => store.series(state, m.id).length)
   const last = state.body.at(-1)
   const page: Node[] = [h('header', { class: 'top' }, h('h1', {}, 'تقدمي'), last && h('p', { class: 'soft' }, `آخر إن بدي: ${fullDate(store.fromKey(last.d))}`))]
+  if (last) {
+    const parts = segments(state, shownSide, (side) => { shownSide = side; const y = scrollY; render(); scrollTo(0, y) }, (d) => shortDate(store.fromKey(d)))
+    page.push(...(parts.length ? parts : [noSegments()]), ...focus())
+  }
   if (store.months(state).length) page.push(reportCard())
   if (!last) {
     page.push(
@@ -713,6 +720,31 @@ function sentence(info: Info, change: store.Change, first: string) {
 }
 
 /** أهم رقمين: العضل والدهون من أول قياس. */
+/** قياس قديم انحفظ قبل ما يقرأ التطبيق الأجزاء. */
+const noSegments = () =>
+  h(
+    'section',
+    { class: 'segments' },
+    h('div', { class: 'body blank' }, h('div', { class: 'figure' }, h('img', { src: 'img/body.webp', alt: '', width: 560, height: 1050 }))),
+    h('div', { class: 'ask' }, h('h2', {}, 'شوف جسمك جزء جزء'), h('p', { class: 'soft' }, 'ارفع ورقة آخر قياس مرة ثانية، ويطلع هنا عضل ودهون كل ذراع ورجل والبطن.'), h('button', { class: 'big', onclick: () => go('#body') }, 'ارفع الورقة')),
+  )
+
+/** الفرق بالكيلو أو بالنقاط، لأن الرقم فوقه نسبة أصلا. */
+const moved = (info: Info, change: store.Change | null) => changeLine(info, change, change ? amount(change.by) : '', info.unit === '%' ? ' نقطة' : ` ${info.unit}`)
+
+/** أهم ثلاثة أرقام: كم من وزنك عضل، وكم دهون، والوزن نفسه. */
+function focus(): Node[] {
+  const [muscle, m, f, fm, w] = [store.muscleShare(state), store.latest(state, 'm'), store.latest(state, 'f'), store.latest(state, 'fm'), store.latest(state, 'w')]
+  const kilos = (n: number) => [num(n), ' كجم']
+  const block = (name: string, value: string, detail: (Node | string)[], line: Node) => h('div', {}, h('span', { class: 'soft' }, name), h('b', { class: 'num' }, value), h('span', { class: 'kilos' }, ...detail), line)
+  const blocks = [
+    m && block('العضلات', muscle ? `${muscle.value}%` : String(m.value), muscle ? kilos(m.value) : ['كجم'], moved(metric('m'), m.sinceLast)),
+    f && block('الدهون', `${f.value}%`, fm?.d === f.d ? kilos(fm.value) : ['من وزنك'], moved(metric('f'), f.sinceLast)),
+    w && block('الوزن', String(w.value), ['كجم'], moved(metric('w'), w.sinceLast)),
+  ].filter((x) => x !== null)
+  return blocks.length ? [h('section', { class: 'focus', 'aria-label': 'العضلات والدهون والوزن' }, ...blocks)] : []
+}
+
 function summary(): Node[] {
   const [m, fm] = [store.latest(state, 'm')?.sinceFirst, (store.latest(state, 'fm') ?? store.latest(state, 'f'))?.sinceFirst]
   if (!m && !fm) return []
@@ -849,6 +881,21 @@ function bodyPage(date?: string): Node[] {
     flag.get(id)!.hidden = !on
     inputs.get(id)!.parentElement!.classList.toggle('unsure', on)
   }
+  // جدول الأجزاء: صف لكل جزء، وأعمدته حسب ما تطبعه الورقة.
+  const cells = new Map<Cell, HTMLInputElement>()
+  for (const { id, layer, part } of CELLS) {
+    const input = h('input', { id: `part-${id}`, type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: '0', maxlength: 6, class: 'num', 'aria-label': `${layer.name} ${layer.unit}، ${part.name}`, value: old?.p?.[id] ?? '', oninput: () => { input.removeAttribute('aria-invalid'); input.classList.remove('unsure'); message.textContent = '' } })
+    cells.set(id, input)
+  }
+  const table = h('div', { class: 'cells' })
+  const fillTable = () => {
+    const has = (layer: Layer) => PARTS.some((p) => cells.get(`${layer}-${p.id}`)!.value)
+    const layers = LAYERS.filter((l) => (has('fp') ? ['m', 'fp'].includes(l.id) || has(l.id) : l.id !== 'fp'))
+    table.style.setProperty('--columns', String(layers.length))
+    table.replaceChildren(h('span', {}), ...layers.map((l) => h('span', { class: 'head' }, l.name, h('small', {}, l.unit))), ...PARTS.flatMap((p) => [h('span', { class: 'name' }, p.name), ...layers.map((l) => cells.get(`${l.id}-${p.id}`)!)]))
+  }
+  fillTable()
+  const byPart = h('details', { class: 'more', open: Boolean(old?.p) }, h('summary', {}, 'تحليل الأجزاء'), table, h('p', { class: 'soft' }, 'الرقم المحدد بالأصفر راجعه مع ورقتك.'))
   const photo = h('div', { class: 'photo' })
   const pick = h('input', { type: 'file', accept: 'image/*,application/pdf,.pdf', id: 'sheet', class: 'hidden-file', onchange: () => void readPhoto() })
   const showPhoto = () => {
@@ -857,7 +904,7 @@ function bodyPage(date?: string): Node[] {
       return
     }
     const { reading, percent, failed } = sheet
-    const n = reading ? Object.keys(reading.values).length : 0
+    const n = reading ? Object.keys(reading.values).length + Object.keys(reading.parts).length : 0
     photo.replaceChildren(
       h('details', { class: 'preview' }, h('summary', {}, sheet.photo ? h('img', { src: sheet.photo, alt: 'ورقة الإن بدي' }) : h('span', { class: 'page' }), h('span', {}, h('b', {}, failed === 'locked' ? 'الملف مقفول بكلمة سر' : failed ? 'ما قدرت أقرأ الورقة' : !reading ? 'يقرأ الورقة' : n ? `قرأت ${counted(n, 'رقم', 'رقمين', 'أرقام')}` : 'ما لقيت أرقام'), h('span', { class: 'soft' }, failed === 'locked' ? 'افتحه بكلمة السر، وخذ له لقطة شاشة، ثم اخترها هنا.' : failed || (reading && !n) ? 'صوّرها من فوق بإضاءة واضحة، أو اكتب الأرقام تحت.' : !reading ? h('progress', { max: 100, value: percent }) : 'اضغط لتكبير الورقة، وراجع الأرقام قبل الحفظ.'))), sheet.photo && h('img', { src: sheet.photo, alt: '' })),
       h('label', { for: 'sheet', class: 'link' }, 'ورقة ثانية'),
@@ -890,6 +937,12 @@ function bodyPage(date?: string): Node[] {
         inputs.get(id)!.value = value === undefined ? '' : String(value)
         mark(id, reading.unsure.includes(id))
       }
+      for (const [id, input] of cells) {
+        input.value = String(reading.parts[id] ?? '')
+        input.classList.toggle('unsure', reading.doubt.includes(id))
+      }
+      fillTable()
+      if (Object.keys(reading.parts).length) byPart.open = true
       if (reading.date && reading.date <= todayKey()) day.value = reading.date
       if (METRICS.slice(3).some((m) => reading.values[m.id] !== undefined)) more.open = true
     } catch (error) {
@@ -918,12 +971,27 @@ function bodyPage(date?: string): Node[] {
       message.textContent = `راجع ${bad[0].name}: الرقم لازم يكون بين ${bad[0].min} و${bad[0].max}.`
       return
     }
+    const p: Parts = {}
+    for (const { id, layer, part } of CELLS) {
+      const input = cells.get(id)!
+      if (!input.value.trim()) continue
+      const n = store.parseNumber(input.value)
+      if (n === null || n < layer.min || n > layer.max) {
+        input.setAttribute('aria-invalid', 'true')
+        byPart.open = true
+        input.focus()
+        message.textContent = `راجع ${layer.name} في ${part.name}: الرقم لازم يكون بين ${layer.min} و${layer.max}.`
+        return
+      }
+      p[id] = Math.round(n * 100) / 100
+    }
     if (!Object.keys(v).length) return void (message.textContent = 'صوّر الورقة، أو اكتب رقم واحد على الأقل.')
     if (!/^\d{4}-\d\d-\d\d$/.test(day.value) || day.value > todayKey()) return void (message.textContent = 'اختر تاريخ القياس، اليوم أو قبله.')
     const base = old && old.d !== day.value ? store.unmeasure(state, old.d) : state
     // قياس ثانٍ بنفس التاريخ يكمّل الأول، ولا يمسح أرقامه.
     const same = old ? undefined : state.body.find((b) => b.d === day.value)
-    if (!commit(store.measure(base, { d: day.value, v: { ...same?.v, ...v } }))) return
+    const all = store.joinParts(same?.p, p)
+    if (!commit(store.measure(base, { d: day.value, v: { ...same?.v, ...v }, ...(Object.keys(all).length && { p: all }) }))) return
     toast('انحفظ القياس')
     leave()
   }
@@ -940,7 +1008,7 @@ function bodyPage(date?: string): Node[] {
     h('header', { class: 'top' }, h('h1', {}, 'إن بدي')),
     pick,
     photo,
-    h('section', { class: 'measure' }, main, more, h('div', { class: 'field date' }, h('label', { for: day.id }, 'تاريخ القياس'), day), message, h('button', { class: 'big', id: 'save-body', onclick: save }, 'احفظ القياس'), old && h('button', { class: 'big plain', onclick: drop }, 'احذف القياس'), h('p', { class: 'soft' }, 'قس كل مرة بنفس الظروف، مثل الصبح قبل الأكل، عشان تكون المقارنة عادلة.')),
+    h('section', { class: 'measure' }, main, more, byPart, h('div', { class: 'field date' }, h('label', { for: day.id }, 'تاريخ القياس'), day), message, h('button', { class: 'big', id: 'save-body', onclick: save }, 'احفظ القياس'), old && h('button', { class: 'big plain', onclick: drop }, 'احذف القياس'), h('p', { class: 'soft' }, 'قس كل مرة بنفس الظروف، مثل الصبح قبل الأكل، عشان تكون المقارنة عادلة.')),
   ]
 }
 

@@ -1,5 +1,6 @@
 import type { Worker } from 'tesseract.js'
-import { METRICS, SLIP_WIDTH, found, isSlip, readSheet, type Reading, type Word } from './inbody.ts'
+import { METRICS, SLIP_WIDTH, found, isSlip, readSheet, type Reading } from './inbody.ts'
+import type { Word } from './words.ts'
 
 /** عنصر الصورة يفتح كل الصيغ اللي يعرفها الجوال، ويعدل اتجاهها. */
 async function decode(file: Blob) {
@@ -66,7 +67,7 @@ async function words(worker: Worker, canvas: HTMLCanvasElement): Promise<Word[]>
 const complete = (r: Reading) => ['w', 'm', 'f'].every((id) => id in r.values)
 /** الحسبة أكدت الأرقام الأساسية، فلا داعي لقراءة ثانية. */
 const certain = (r: Reading) => complete(r) && !r.unsure.includes('w') && !r.unsure.includes('f') && found(r) > 11
-const rank = (r: Reading) => 2 * found(r) - r.unsure.length
+const rank = (r: Reading) => 2 * (found(r) + Object.keys(r.parts).length) - r.unsure.length - r.doubt.length
 /** كل ما يطبعه الإيصال: لا يطبع المعادن ولا الخصر. */
 const SLIP_FIELDS = METRICS.map((m) => m.id).filter((id) => id !== 'mineral' && id !== 'whr')
 
@@ -130,7 +131,7 @@ async function scanImage(file: Blob, step: (percent: number) => void): Promise<R
     // الإيصال خطه صغير، فقراءة ثالثة بحجم ثاني تكمل الناقص وتحسم المختلف عليه.
     const [short, long] = [canvas.width, canvas.height].sort((a, b) => a - b)
     if (!best.slip && !isSlip(short, long)) return best
-    if (best.slip && SLIP_FIELDS.every((id) => id in best.values) && !best.unsure.length) return best
+    if (best.slip && SLIP_FIELDS.every((id) => id in best.values) && Object.keys(best.parts).length > 9 && !best.unsure.length && !best.doubt.length) return best
     await worker.terminate()
     ;[offset, span] = [95, 4]
     const zoom = 0.85

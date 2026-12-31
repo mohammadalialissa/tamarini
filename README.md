@@ -8,5 +8,5 @@
 - `npm install` ثم `npm test` ثم `npm run build`. الناتج في `dist/`، ملفات ثابتة تعمل من أي مسار على HTTPS.
 - النشر على Vercel من فرع `main`، وإعداداته في `vercel.json`.
 - السجل في localStorage على الجهاز، ولا يُرسل لأي مكان.
-- ورقة InBody تُقرأ داخل المتصفح: النص من ملف PDF بمكتبة PDF.js، والصور بمحرك Tesseract (ملفاتهما في `ocr/`)، والأرقام تُستخرج في `src/inbody.ts` (ورقة InBody، أو إيصال الموازين الطويل). الورقة لا تُرسل ولا تُحفظ.
+- ورقة InBody تُقرأ داخل المتصفح: النص من ملف PDF بمكتبة PDF.js، والصور بمحرك Tesseract (ملفاتهما في `ocr/`)، والأرقام تُستخرج في `src/inbody.ts` (ورقة InBody، أو إيصال الموازين الطويل)، وأرقام كل جزء من الجسم في `src/segments.ts`، ورسمتها في `src/figure.ts`. الورقة لا تُرسل ولا تُحفظ.
 - `src/player` من [talktofit-3d-exercises](https://github.com/cihataykas/talktofit-3d-exercises)، مع تغيير الإضاءة وشدة تلوين العضلات في `index.ts`. الرخص في `licenses/`.

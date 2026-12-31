@@ -201,6 +201,42 @@ input::placeholder { color: #5c5c66; opacity: 1; }
 #update { position: fixed; z-index: 8; inset: calc(var(--top) + 14px) 16px auto; max-width: 420px; margin: auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; padding-block: 10px; padding-inline: 20px 10px; border-radius: 22px; background: var(--text); color: var(--bg); font-weight: 700; box-shadow: 0 0 0 5px var(--bg); }
 #update b { padding: 10px 16px; border-radius: 14px; background: var(--fire); color: var(--on-fire); }
 
+/* الجسم جزء جزء */
+.segments { --tall: clamp(420px, 122vw, 540px); margin: 0 calc(-1 * var(--side)) 26px; padding: 0 var(--side); background: radial-gradient(70% 300px at 50% 320px, rgb(255 90 31 / 0.22), transparent 78%); }
+.segments .body { position: relative; height: var(--tall); margin-top: 18px; }
+.segments .figure { position: absolute; inset: 0; margin: auto; aspect-ratio: 560 / 1050; height: 100%; }
+.segments .figure img { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity 0.3s var(--ease); }
+.part { position: absolute; display: grid; justify-items: start; width: 124px; line-height: 1.25; }
+.part .name { font-size: 13px; font-weight: 700; color: var(--soft); }
+.part b { font-size: clamp(25px, 7.4vw, 32px); font-weight: 900; letter-spacing: -0.03em; }
+.part .kilos { font-size: 14px; font-weight: 700; }
+.part .change { font-size: 13px; }
+.part.ra { inset: 2% 0 auto auto; }
+.part.la { inset: 2% auto auto 0; justify-items: end; }
+.part.rl { inset: 66% 0 auto auto; }
+.part.ll { inset: 66% auto auto 0; justify-items: end; }
+.part.t { inset: 33.5% 0 auto; margin: auto; width: fit-content; min-width: 104px; padding: 8px 12px 10px; justify-items: center; border-radius: 18px; background: rgb(11 11 13 / 0.8); }
+.part.t .name { color: var(--text); font-size: 12px; }
+.segments > .soft { margin: 14px 0 18px; }
+.segments .blank { --tall: 300px; overflow: clip; -webkit-mask: linear-gradient(#000 60%, transparent); mask: linear-gradient(#000 60%, transparent); }
+.segments .blank .figure { height: 560px; inset: 0 0 auto; }
+.segments .ask { display: grid; gap: 12px; margin-top: 8px; }
+.balance { display: grid; gap: 8px; padding: 16px 0; border-top: 1px solid var(--line); }
+.balance p { display: flex; justify-content: space-between; gap: 12px; font-weight: 700; }
+.balance p b { font-size: 18px; }
+.bars { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.bars i { height: 12px; border-radius: 3px 0 0 3px; background: var(--fire); }
+.bars i:first-child { justify-self: end; border-radius: 0 6px 6px 0; }
+.bars i:last-child { border-radius: 6px 0 0 6px; }
+.bars .less { background: #a8401b; }
+.focus { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; margin-bottom: 26px; }
+.focus > div { display: grid; align-content: start; justify-items: start; padding: 14px 12px 14px; border-radius: 24px; background: var(--raised); line-height: 1.35; }
+.focus b { font-size: clamp(23px, 7.1vw, 34px); font-weight: 900; letter-spacing: -0.04em; }
+.focus .kilos { font-size: 14px; font-weight: 700; }
+.focus .change, .focus .soft { font-size: 13px; }
+.focus > div > :last-child { margin-top: 8px; }
+@media (max-width: 359px) { .focus { gap: 6px; } .focus > div { padding: 12px 8px; } .focus .change, .focus .soft { font-size: 12px; gap: 2px; } }
+
 /* تقدمي */
 .top { padding: calc(var(--top) + 26px) 0 34px; }
 .top:has(.soft) { padding-bottom: 20px; }
@@ -294,6 +330,14 @@ progress::-webkit-progress-value { background: var(--fire); }
 .measure label { font-size: 13px; font-weight: 600; line-height: 1.4; color: var(--soft); }
 .measure input { width: 100%; min-height: 48px; border: 0; background: none; outline: 0; font-size: 26px; font-weight: 800; text-align: end; }
 .main input { font-size: clamp(26px, 8.4vw, 36px); font-weight: 900; letter-spacing: -0.03em; }
+.cells { display: grid; grid-template-columns: minmax(74px, 1.25fr) repeat(var(--columns), minmax(0, 1fr)); gap: 6px; align-items: center; }
+.cells .head { font-size: 12.5px; font-weight: 700; text-align: center; line-height: 1.35; }
+.cells small { display: block; font-size: 11.5px; font-weight: 400; color: var(--soft); }
+.cells .name { font-size: 13px; font-weight: 700; line-height: 1.35; }
+.measure .cells input { min-height: 46px; padding: 0 2px; border-radius: 14px; background: var(--card); font-size: 17px; text-align: center; }
+.measure .cells input:focus { box-shadow: 0 0 0 2px #fff; }
+.measure .cells [aria-invalid] { box-shadow: 0 0 0 2px var(--bad); }
+.cells ~ .soft { margin-top: 10px; }
 .measure .field:focus-within { box-shadow: 0 0 0 2px #fff; }
 .measure .field:has([aria-invalid]) { box-shadow: 0 0 0 2px var(--bad); }
 .unsure { box-shadow: inset 0 0 0 2px #ffc24b; }

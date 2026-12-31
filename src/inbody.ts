@@ -1,3 +1,6 @@
+import { readFigures, type Cell, type Parts } from './segments.ts'
+import { covers, latin, middle, type Word } from './words.ts'
+
 /** يستخرج أرقام ورقة إن بدي من الكلمات المقروءة وأماكنها. لا يعتمد على المتصفح، حتى يُختبر وحده. */
 
 export type Metric = 'w' | 'm' | 'f' | 'fm' | 'ffm' | 'bmi' | 'score' | 'vf' | 'bmr' | 'water' | 'protein' | 'mineral' | 'whr'
@@ -31,13 +34,14 @@ export const METRICS: Info[] = [
 
 export const metric = (id: Metric) => METRICS.find((m) => m.id === id)!
 
-export interface Word { text: string; x0: number; y0: number; x1: number; y1: number }
-
 export interface Reading {
   values: Partial<Record<Metric, number>>
   /** أرقام لم تؤكدها قراءة ثانية أو حسبة، فيراجعها المستخدم. */
   unsure: Metric[]
   date: string | null
+  /** التحليل المقطعي، وما يحتاج مراجعة منه. */
+  parts: Parts
+  doubt: Cell[]
   /** الورقة إيصال طويل وليست ورقة InBody. */
   slip?: boolean
 }
@@ -81,8 +85,6 @@ function distance(a: string, b: string) {
 
 const alike = (a: string, b: string) => a === b || (b.length > 3 && Math.abs(a.length - b.length) < 3 && distance(a, b) <= (b.length > 6 ? 2 : 1))
 const isArabic = (text: string) => /[\u0621-\u064a]/.test(text)
-const middle = (w: Word) => ({ x: (w.x0 + w.x1) / 2, y: (w.y0 + w.y1) / 2, h: w.y1 - w.y0 })
-
 interface Num {
   value: number
   fraction: boolean
@@ -92,9 +94,6 @@ interface Num {
   /** القراءتان اتفقتا على نفس الرقم في نفس المكان. */
   twice?: boolean
 }
-
-const latin = (text: string) =>
-  text.replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 0x6f0)).replace(/[٫,،]/g, '.')
 
 /** الأرقام المفردة فقط. المدى الطبيعي مثل (55.1~74.5) ليس قياسا، ويرجع مكانه في ranges. */
 function numbers(words: Word[], ranges: Word[]): Num[] {
@@ -124,11 +123,6 @@ function numbers(words: Word[], ranges: Word[]): Num[] {
     if (match) out.push({ value: Number(match[1]), fraction: match[1].includes('.'), at, outOf100: Boolean(score) })
   }
   return out
-}
-
-const covers = (a: Word, b: Word) => {
-  const [x, y] = [Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)]
-  return x > 0.5 * Math.min(a.x1 - a.x0, b.x1 - b.x0) && y > 0.4 * Math.min(a.y1 - a.y0, b.y1 - b.y0)
 }
 
 /** أرقام كل القراءات. الثانية تؤكد الأولى، أو تكمل اللي فاتها. */
@@ -290,11 +284,12 @@ export function readSheet(...passes: Word[][]): Reading {
   const sides = names.some((l) => l.rtl) ? [false, true] : [false]
   const tries = sides.map((rtl) => solve(all, names, width, readHeight(lines), rtl))
   const best = tries.reduce((a, b) => (b.weight > a.weight ? b : a))
-  return { values: best.values, unsure: METRICS.map((m) => m.id).filter((id) => id in best.values && !best.sure.has(id)), date: lines.map(readDate).find(Boolean) ?? null }
+  return { ...readFigures(passes, best.values), values: best.values, unsure: METRICS.map((m) => m.id).filter((id) => id in best.values && !best.sure.has(id)), date: lines.map(readDate).find(Boolean) ?? null }
 }
 
 type Unit = 'cm' | 'kg' | '%' | 'kcal' | ''
-interface Token { value: number; unit: Unit; fraction: boolean; votes: number }
+/** exact: كم قراءة شافت الرقم نفسه كاملا، بخانته بعد الفاصلة. */
+interface Token { value: number; unit: Unit; fraction: boolean; votes: number; exact: number }
 /** مكان رقم واحد على الورق، وكل ما قالته القراءات عنه. */
 interface Spot { at: Word; options: Token[] }
 type Field = Metric | 'height' | 'share'
@@ -335,7 +330,7 @@ function tokens(line: Word[]): { at: Word; token: Token }[] {
     if (!match) continue
     // الإيصال يطبع خانة واحدة بعد الفاصلة، فالثانية بداية «kg» انقرأت رقما: 14.66 بدل 14.6kg.
     const unit = (match[2]?.toLowerCase() ?? (text[match[0].length - 1] === '%' ? '%' : '')) as Unit
-    out.push({ at, token: { value: Number(match[1]), unit, fraction: match[1].includes('.'), votes: 1 } })
+    out.push({ at, token: { value: Number(match[1]), unit, fraction: match[1].includes('.'), votes: 1, exact: 1 } })
   }
   return out
 }
@@ -349,6 +344,7 @@ function spots(lists: ReturnType<typeof tokens>[]) {
     else if (!same) spot.options.push({ ...token })
     else {
       same.votes++
+      same.exact++
       same.unit ||= token.unit
       same.fraction ||= token.fraction
     }
@@ -467,7 +463,38 @@ function readSlip(passes: Word[][]): Reading | null {
   for (const id of ['m', 'protein', 'vf', 'bmr', 'score'] as const) if (picked.has(id)) set(id, picked.get(id)!.value, agreed(id))
   // الإيصال يطبع الماء نسبة من الوزن، والتطبيق يحفظه باللتر.
   if (picked.has('share')) set('water', round((w * picked.get('share')!.value) / 100), agreed('share'))
-  return { values, unsure: METRICS.map((m) => m.id).filter((id) => unsure.includes(id)), date: lines.map(readDate).find(Boolean) ?? null, slip: true }
+  return { values, ...slipParts(list, w - fm.value), unsure: METRICS.map((m) => m.id).filter((id) => unsure.includes(id)), date: lines.map(readDate).find(Boolean) ?? null, slip: true }
+}
+
+/**
+ * آخر الإيصال: خمسة أسطر لعضل الأجزاء بالكيلو، وبعدها بسطرين خمسة لنسبة دهونها، بنفس الترتيب.
+ * الجذع أثقلها بفرق، فمنه نعرف ترتيب البقية حتى لو فات سطر.
+ */
+function slipParts(list: Spot[], lean: number): Pick<Reading, 'parts' | 'doubt'> {
+  const parts: Parts = {}
+  const doubt: Cell[] = []
+  const column = list.flatMap((s) => s.options.filter((o) => o.fraction).map((o) => ({ ...o, ...middle(s.at) }))).sort((a, b) => b.votes - a.votes)
+  const order = ['ra', 'la', 't', 'rl', 'll'] as const
+  const tries = column.filter((t) => t.unit === 'kg' && t.value > 0.36 * lean && t.value < 0.6 * lean).flatMap((trunk) => {
+    const limbs = column.filter((o) => o.unit === 'kg' && o.value < 0.6 * trunk.value && Math.abs(o.x - trunk.x) < 3 * trunk.h)
+    const gaps = limbs.map((o) => Math.abs(o.y - trunk.y)).filter((d) => d > 0.8 * trunk.h).sort((a, b) => a - b)
+    if (!gaps.length || gaps[0] > 6 * trunk.h) return []
+    const row = (k: number, step: number, from: typeof column) => from.find((o) => Math.abs((o.y - trunk.y) / step - k) < 0.35)
+    const [top, bottom] = [row(-2, gaps[0], limbs), row(2, gaps[0], limbs)]
+    const step = top && bottom ? (bottom.y - top.y) / 4 : gaps[0]
+    const kilos = order.map((_, i) => (i === 2 ? trunk : row(i - 2, step, limbs)))
+    const shares = column.filter((o) => (!o.unit || o.unit === '%') && o.value < 80 && Math.abs(o.x - trunk.x) < 4 * trunk.h)
+    const total = kilos.reduce((n, o) => n + (o?.value ?? 0), 0)
+    return kilos.filter(Boolean).length > 3 && total > 0.7 * lean && total < 1.02 * lean ? [{ m: kilos, fp: order.map((_, i) => row(i + 5, step, shares)) }] : []
+  })
+  if (tries.length) for (const layer of ['m', 'fp'] as const) for (const [i, id] of order.entries()) {
+    const read = tries[0][layer][i]
+    if (!read) continue
+    parts[`${layer}-${id}`] = read.value
+    // قراءة ضاعت خانتها بعد الفاصلة تؤكد الكيلو وحده، لا الخانة.
+    if (read.exact < 2) doubt.push(`${layer}-${id}`)
+  }
+  return { parts, doubt }
 }
 
 function solve(read: Num[], names: Label[], width: number, height: number | null, rtl: boolean) {

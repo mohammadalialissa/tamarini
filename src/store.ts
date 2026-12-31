@@ -1,5 +1,6 @@
 import { METRICS, type Metric } from './inbody.ts'
 import type { WeekType } from './plan.ts'
+import { CELLS, PARTS, type Parts } from './segments.ts'
 
 export interface Entry {
   /** وقت التسجيل بالميلي ثانية، وهو أيضا معرّف الجولة. */
@@ -15,6 +16,8 @@ export interface Entry {
 export interface Body {
   d: string
   v: Partial<Record<Metric, number>>
+  /** التحليل المقطعي: أرقام كل جزء من الجسم. */
+  p?: Parts
 }
 
 export interface State {
@@ -152,6 +155,29 @@ export function latest(state: State, id: Metric) {
   return { ...last, sinceLast: before ? change(before.value, last.value) : null, sinceFirst: before ? change(all[0].value, last.value) : null, first: all[0].d }
 }
 
+/** الإيصال يطبع نسبة دهون الجزء نفسه، وورقة InBody تطبع نسبته من الطبيعي. */
+const ownShare = (parts: Parts = {}) => PARTS.some((p) => parts[`fp-${p.id}`] !== undefined)
+
+/** ورقتان بنفس التاريخ تكمّل الثانية الأولى، إلا إذا كانت من جهاز ثانٍ فتحل أجزاؤها محلها. */
+export const joinParts = (old: Parts = {}, next: Parts): Parts =>
+  Object.keys(next).length && ownShare(old) !== ownShare(next) ? next : { ...old, ...next }
+
+/** آخر تحليل مقطعي، والذي قبله من نفس نوع الورقة. كل جهاز يحسب الأجزاء بطريقته، فلا نقارن جهازا بجهاز. */
+export function figureOf(state: State) {
+  const all = state.body.filter((b) => b.p && Object.keys(b.p).length)
+  const now = all.at(-1)
+  if (!now) return null
+  const own = ownShare(now.p)
+  return { now, own, before: all.slice(0, -1).findLast((b) => ownShare(b.p) === own) }
+}
+
+/** نسبة العضل من الوزن، لآخر قياس فيه الاثنين. */
+export function muscleShare(state: State) {
+  const all = state.body.flatMap((b) => (b.v.m && b.v.w ? [Math.round((1000 * b.v.m) / b.v.w) / 10] : []))
+  const last = all.at(-1)
+  return last === undefined ? null : { value: last, sinceLast: all.length > 1 ? change(all.at(-2)!, last) : null }
+}
+
 /** الفرق بين جولتين: بالوزن، وإذا تساوى فبالتكرارات. */
 export function gain(from: Entry, to: Entry) {
   const power = (e: Entry) => (e.w || 1) * (1 + e.r / 30)
@@ -228,7 +254,8 @@ const isBody = (x: unknown): x is Body =>
   typeof x.d === 'string' &&
   /^\d{4}-\d\d-\d\d$/.test(x.d) &&
   isObject(x.v) &&
-  Object.entries(x.v).every(([id, n]) => METRICS.some((m) => m.id === id && typeof n === 'number' && n >= m.min && n <= m.max))
+  Object.entries(x.v).every(([id, n]) => METRICS.some((m) => m.id === id && typeof n === 'number' && n >= m.min && n <= m.max)) &&
+  (x.p === undefined || (isObject(x.p) && Object.entries(x.p).every(([id, n]) => CELLS.some((c) => c.id === id && typeof n === 'number' && n >= c.layer.min && n <= c.layer.max))))
 
 /** يرمي خطأ إذا لم يكن النص سجلا من هذا التطبيق. */
 export function parse(text: string): State {
@@ -241,7 +268,7 @@ export function parse(text: string): State {
   }
   if (data.body !== undefined) {
     if (!Array.isArray(data.body) || !data.body.every(isBody)) throw new Error('Damaged measurements')
-    state.body = data.body.map(({ d, v }) => ({ d, v: { ...v } })).sort(byDate)
+    state.body = data.body.map(({ d, v, p }) => ({ d, v: { ...v }, ...(p && { p: { ...p } }) })).sort(byDate)
   }
   if (isObject(data.tools)) {
     for (const [slot, id] of Object.entries(data.tools)) if (typeof id === 'string') state.tools[slot] = id

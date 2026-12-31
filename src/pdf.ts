@@ -1,5 +1,6 @@
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
-import { SLIP_WIDTH, isSlip, joinPieces, type Word } from './inbody.ts'
+import { SLIP_WIDTH, isSlip, joinPieces } from './inbody.ts'
+import type { Word } from './words.ts'
 
 const base = new URL('data/ocr/pdf/', document.baseURI).href
 GlobalWorkerOptions.workerSrc = `${base}worker.js`
