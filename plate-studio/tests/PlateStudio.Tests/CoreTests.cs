@@ -53,6 +53,8 @@ public class ArtTests
         for (int y = 0; y < 800; y++)
             for (int x = 0; x < 1600; x++)
             {
+                // الإطار والمساحات الفارغة فقط: الشعار والكلمات نُقلت إلى أماكنها على اللوحات الحقيقية.
+                if (kind is PlateKind.NewPrivate or PlateKind.NewPublic ? x is > 1414 and < 1568 && y is > 32 and < 770 : x is > 420 and < 1180 && y is > 50 and < 255) continue;
                 if (x + y < 60 || 1599 - x + y < 60 || x + 799 - y < 60 || 1599 - x + 799 - y < 60) continue; // زوايا الصورة خارج اللوحة
                 SKColor a = reference.GetPixel(x, y), b = ours.GetPixel(x, y);
                 if (Math.Max(Math.Abs(a.Red - b.Red), Math.Max(Math.Abs(a.Green - b.Green), Math.Abs(a.Blue - b.Blue))) > 100) far++;
@@ -104,6 +106,47 @@ public class ArtTests
         Assert.Equal(transparent ? (byte)0 : (byte)255, bmp.GetPixel(0, 0).Alpha);
         if (!transparent) Assert.Equal(SKColors.White, bmp.GetPixel(0, 0));
         Assert.Equal(new SKColor(0, 12, 146), bmp.GetPixel(width / 2, 3 * width / 1600));
+    }
+
+    [Theory]
+    [InlineData(PlateKind.NewPrivate, 3, 281, 183)]
+    [InlineData(PlateKind.NewPublic, 4, 281, 183)]
+    [InlineData(PlateKind.OldPrivate, 3, 378, 0)]
+    [InlineData(PlateKind.OldPublic, 3, 378, 0)]
+    public void SizesMatchTheMeasuredRealPlates(PlateKind kind, int digits, double digitHeight, double letterHeight)
+    {
+        // القياس من الصور بخطأ نحو 3 بكسل من 1600.
+        var art = PlateArt.Build(new PlateDesign { Kind = kind, Digits = "1111"[..digits], Letters = "عسد" });
+        Assert.False(art.Shrunk);
+        Assert.Equal(digitHeight, art.Glyphs[0].Ink.Height, 4.0);
+        Assert.Equal(kind is PlateKind.NewPrivate or PlateKind.NewPublic ? 169.6 : 217, art.Glyphs[1].Ink.MidX - art.Glyphs[0].Ink.MidX, 0.5);
+        if (letterHeight > 0) Assert.Equal(letterHeight, art.Glyphs[2 * digits + 2].Ink.Height, 4.0); // ع
+    }
+
+    [Fact]
+    public void SmoothingKeepsTheShapeOfEveryGlyph()
+    {
+        var raw = new[] { "AbuZayedArabic-Regular.ttf", "AbuZayed-Regular.ttf" }.Select(f => PlateFont.FromBytes(PlateTemplate.Resource(f))!).ToArray();
+        double worst = 0;
+        foreach (var set in Enum.GetValues<GlyphSet>())
+            foreach (var c in PlateFont.Characters(set))
+            {
+                bool ar = set is GlyphSet.ArabicDigits or GlyphSet.ArabicLetters;
+                var before = raw[ar ? 0 : 1].Glyph(c)!;
+                var after = (ar ? PlateFont.Arabic : PlateFont.Latin).Glyph(c)!;
+                // متوسط تحرك الحافة أقل من نصف وحدة من ألف.
+                Clipper2Lib.Paths64 a = Regions.From(before, 0.05), b = Regions.From(after, 0.05);
+                double length = 0;
+                using var outline = new SKPathMeasure(after);
+                do length += outline.Length; while (outline.NextContour());
+                double shift = (Area(Regions.Difference(a, b)) + Area(Regions.Difference(b, a))) / length;
+                worst = Math.Max(worst, shift);
+                Assert.True(shift < 0.5, $"{c}: {shift:0.00}");
+                Assert.Equal(before.TightBounds.Height, after.TightBounds.Height, 2.5);
+                Assert.Equal(before.TightBounds.Width, after.TightBounds.Width, 2.5);
+            }
+        Assert.True(worst > 0); // المقارنة بالخط الأصلي وليست بنفسه
+        static double Area(Clipper2Lib.Paths64 p) => Math.Abs(Clipper2Lib.Clipper.Area(p)) / (Regions.Unit * Regions.Unit);
     }
 
     [Fact]

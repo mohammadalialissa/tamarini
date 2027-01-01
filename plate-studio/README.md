@@ -26,9 +26,10 @@ dotnet test tests/PlateStudio.Tests
 
 ## الملفات
 
-- `reference/` الصور الأربع المرجعية. `tools/trace.py` يحوّلها إلى رسوم متجهة في `src/PlateStudio/Assets/templates`، واختبار `EmptyPlateMatchesReferenceImage` يقارن اللوحة الفارغة بالصورة بكسل ببكسل.
+- `reference/` الصور الأربع المرجعية. `tools/trace.py` يحوّلها إلى رسوم متجهة في `src/PlateStudio/Assets/templates`، ويضع الشعار والكلمات حيث هي على اللوحات الحقيقية. اختبار `EmptyPlateMatchesReferenceImage` يقارن الإطار والخانات بالصورة بكسل ببكسل.
 - `Core/PlateText.cs` الحروف السبعة عشر ومقابلها الإنجليزي وترتيبها.
-- `Core/PlateArt.cs` مقاسات الكتابة وتوزيعها والرسم. الصور المرجعية فارغة، فمقاسات الأرقام والحروف تقدير، وتُغيَّر من الثوابت أول الملف.
+- `Core/PlateArt.cs` مقاسات الكتابة وتوزيعها والرسم. المقاسات والمسافات مقيسة من صورتي لوحتين حقيقيتين (خصوصي قديم وخصوصي جديد) ومطبّقة على العمومي أيضًا، وهي الجداول أول الملف. الصورتان غير محفوظتين هنا لأن فيهما أرقام سيارات.
+- `Core/Outline.cs` ينعّم الحواف المسنّنة في الخطين المرفقين دون تغيير شكل الحروف.
 - `Core/PlateSolid.cs` و`Core/Mesh.cs` المجسم وملف STL.
 - `MainWindow.axaml` الواجهة، بمكتبة [Avalonia](https://avaloniaui.net). الهندسة بمكتبة [Clipper2](https://github.com/AngusJohnson/Clipper2).
 - خط الواجهة IBM Plex Sans Arabic برخصة OFL، ونصها بجانب الخط.

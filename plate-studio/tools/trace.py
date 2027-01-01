@@ -8,6 +8,28 @@ import cv2
 import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+# أشكال الرسوم من الصور المرجعية، وأماكنها ومقاساتها مقيسة من صورتي لوحتين حقيقيتين بعد تصحيح ميلانهما
+# على القالب (يسار، أعلى، يمين، أسفل). الصورتان غير محفوظتين هنا لأن فيهما أرقام سيارات.
+STRIP_X = 1491.4  # وسط الشريط
+STRIP = {  # العنصر: منطقته في الصورة المرجعية، ثم عرضه وأعلاه وأسفله على اللوحة الحقيقية
+    "emblem": ((1414, 50, 1570, 212), 117.9, 38.3, 171.4),
+    "name": ((1414, 222, 1570, 280), 142.0, 197.0, 239.4),
+    "k": ((1414, 282, 1570, 356), 56.0, 272.4, 341.0),
+    "s": ((1414, 364, 1570, 444), 54.2, 368.2, 438.4),
+    "a": ((1414, 448, 1570, 522), 63.1, 465.2, 536.1),
+}
+MARK_DY = -4.5
+HOLOGRAM = [1423.9, 555.0, 135.0, 54.5]
+WORD = [  # أجزاء كلمة «السعودية» الكبيرة: منطقة كل جزء، ثم حدوده على اللوحة الحقيقية
+    ((1135, 55, 1175, 245), (1148.9, 79.0, 1163.4, 208.1)),
+    ((708, 55, 1135, 245), (684.5, 82.6, 1121.9, 245.7)),
+    ((612, 98, 708, 206), (597.8, 120.1, 666.9, 200.1)),
+    ((420, 98, 612, 206), (426.6, 107.3, 575.7, 196.5)),
+    ((420, 55, 520, 95), (436.1, 72.1, 487.4, 100.2)),
+    ((540, 207, 605, 245), (527.5, 210.0, 573.7, 239.3)),
+]
+AIN = (878.0, 842.0)  # رأس العين: مكانه في الصورة المرجعية وعلى اللوحة، لأن السين ممدودة أكثر
+
 REF, OUT = ROOT / "reference", ROOT / "src/PlateStudio/Assets/templates"
 UP = 8
 
@@ -68,7 +90,25 @@ def rrect_path(v):
             f"L{f(l, t + tl)}C{f(l, t + k(tl), l + k(tl), t, l + tl, t)}Z")
 
 
-def trace(cov, x0, y0, x1, y1, alpha=1.0):
+def place(cov, region, target, alpha=1.0, pin=None):
+    """يتتبّع منطقة ثم ينقل رسمها ليملأ target. وpin نقطة أفقية وسطى (من، إلى)."""
+    x0, y0, x1, y1 = region
+    ys, xs = np.nonzero(cov[y0:y1, x0:x1] > 0.5)
+    l, t, r, b = xs.min() + x0, ys.min() + y0, xs.max() + 1 + x0, ys.max() + 1 + y0
+    src, dst = [l, r], [target[0], target[2]]
+    if pin:
+        src.insert(1, pin[0])
+        dst.insert(1, pin[1])
+
+    def warp(x, y):
+        i = 0 if x < src[1] else len(src) - 2
+        u = dst[i] + (x - src[i]) * (dst[i + 1] - dst[i]) / (src[i + 1] - src[i])
+        return u, target[1] + (y - t) * (target[3] - target[1]) / (b - t)
+
+    return trace(cov, *region, alpha, warp)
+
+
+def trace(cov, x0, y0, x1, y1, alpha=1.0, warp=lambda x, y: (x, y)):
     """تتبّع منطقة بأداة potrace بعد تكبيرها، وإرجاع مسار SVG بإحداثيات 1600×800."""
     crop = cov[y0:y1, x0:x1].astype(np.float32)
     big = cv2.resize(crop, None, fx=UP, fy=UP, interpolation=cv2.INTER_CUBIC)
@@ -81,7 +121,7 @@ def trace(cov, x0, y0, x1, y1, alpha=1.0):
         subprocess.run(["potrace", "-b", "svg", "--flat", "-a", str(alpha), "-t", str(6 * UP),
                         "-O", "0.6", "-u", "10", "-o", svg, pbm], check=True)
         d_attr = " ".join(re.findall(r'<path d="([^"]+)"', svg.read_text()))
-    return to_absolute(d_attr, lambda x, y: (x0 + x / 10 / UP, y0 + (h - y / 10) / UP))
+    return to_absolute(d_attr, lambda x, y: warp(x0 + x / 10 / UP, y0 + (h - y / 10) / UP))
 
 
 def to_absolute(d, fn):
@@ -125,23 +165,25 @@ def new_template(name, mark, strip):
     if mark == "circle":
         ys_, xs_ = np.mgrid[636:766, 1430:1560]
         w = g[636:766, 1430:1560]
-        cx, cy = ((xs_ + .5) * w).sum() / w.sum(), ((ys_ + .5) * w).sum() / w.sum()
+        cx, cy = STRIP_X, ((ys_ + .5) * w).sum() / w.sum() + MARK_DY
         rad = np.sqrt(w.sum() / np.pi)
         v = [cx - rad, cy - rad, cx + rad, cy + rad] + [rad] * 4
         mark_path = rrect_path(v)
     else:
-        mark_path = trace(c, x0, 636, x1, 760, 0.0)
+        _, _, st, _ = cv2.connectedComponentsWithStats((c[636:760, x0:x1] > 0.5).astype(np.uint8))
+        _, top, w, h, _ = st[1 + st[1:, 4].argmax()]
+        top += 636 + MARK_DY
+        mark_path = f"M{STRIP_X - w / 2:g} {top:g}L{STRIP_X + w / 2:g} {top:g}L{STRIP_X:g} {top + h:g}Z"
     return {
         "background": "#FFFFFF",
         "frame": rrect_path(outer) + "".join(map(rrect_path, numbers + letters + [side])),
         "strip": {"path": rrect_path(side), "color": strip},
         "art": {
-            "emblem": trace(g, x0, 50, x1, 212),
-            "name": trace(g, x0, 222, x1, 280),
-            "ksa": trace(g, x0, 282, x1, 520, 0.9),
+            **{k: place(g, region, (STRIP_X - w / 2, t, STRIP_X + w / 2, b), 0.9 if k in "ksa" else 1.0)
+               for k, (region, w, t, b) in STRIP.items()},
             "mark": mark_path,
         },
-        "hologram": [1426.9, 554.2, 129.2, 52.0],
+        "hologram": HOLOGRAM,
         "digits": {"ar": box(numbers[0]), "en": box(numbers[1])},
         "letters": {"ar": box(letters[0]), "en": box(letters[1])},
     }
@@ -157,8 +199,9 @@ def old_template(name, color):
     return {
         "background": color,
         "frame": rrect_path(rounded(solid, l, t, r, b, "black")) + rrect_path(rounded(frame, L, T, R, B, "white")),
-        "art": {"name": trace(g, 420, 55, 1175, 245)},
-        "row": [60, 262, 1480, 490],
+        "art": {f"name{i}": place(g, region, target, pin=AIN if i == 1 else None)
+                for i, (region, target) in enumerate(WORD)},
+        "row": [40, 262, 1520, 500],
     }
 
 
