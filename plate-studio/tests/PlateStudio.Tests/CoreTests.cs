@@ -41,11 +41,19 @@ public class PlateTextTests
 public class ArtTests
 {
     public static TheoryData<PlateKind> Kinds => [.. Enum.GetValues<PlateKind>()];
+    public static TheoryData<PlateKind> SquareKinds => [.. PlateTemplate.Kinds.Where(k => !k.Long).Select(k => k.Kind)];
 
-    [Theory, MemberData(nameof(Kinds))]
+    [Fact]
+    public void EveryKindHasATemplateAndALabel()
+    {
+        Assert.Equal(Enum.GetValues<PlateKind>().Order(), PlateTemplate.Kinds.Select(k => k.Kind).Order());
+        Assert.All(PlateTemplate.Kinds, k => Assert.Equal(k.Long, PlateTemplate.For(k.Kind).IsLong));
+    }
+
+    [Theory, MemberData(nameof(SquareKinds))]
     public void EmptyPlateMatchesReferenceImage(PlateKind kind)
     {
-        var file = kind switch { PlateKind.NewPrivate => "new-private", PlateKind.OldPrivate => "old-private", PlateKind.NewPublic => "new-public", _ => "old-public" };
+        var file = PlateTemplate.Kinds.First(k => k.Kind == kind).File;
         using var reference = SKBitmap.Decode(Path.Combine(AppContext.BaseDirectory, "reference", file + ".jpg"));
         using var ours = SKBitmap.Decode(PlateArt.Build(new PlateDesign { Kind = kind, Digits = "", Letters = "" }).ToPng(1600, false));
         Assert.Equal((reference.Width, reference.Height), (ours.Width, ours.Height));
@@ -54,7 +62,7 @@ public class ArtTests
             for (int x = 0; x < 1600; x++)
             {
                 // الإطار والمساحات الفارغة فقط: الشعار والكلمات نُقلت إلى أماكنها على اللوحات الحقيقية.
-                if (kind is PlateKind.NewPrivate or PlateKind.NewPublic ? x is > 1414 and < 1568 && y is > 32 and < 770 : x is > 420 and < 1180 && y is > 50 and < 255) continue;
+                if (!PlateTemplate.For(kind).IsOld ? x is > 1414 and < 1568 && y is > 32 and < 770 : x is > 420 and < 1180 && y is > 50 and < 255 && kind != PlateKind.OldExport) continue;
                 if (x + y < 60 || 1599 - x + y < 60 || x + 799 - y < 60 || 1599 - x + 799 - y < 60) continue; // زوايا الصورة خارج اللوحة
                 SKColor a = reference.GetPixel(x, y), b = ours.GetPixel(x, y);
                 if (Math.Max(Math.Abs(a.Red - b.Red), Math.Max(Math.Abs(a.Green - b.Green), Math.Abs(a.Blue - b.Blue))) > 100) far++;
@@ -63,12 +71,46 @@ public class ArtTests
     }
 
     [Theory, MemberData(nameof(Kinds))]
+    public void WritingAreasAreClearOfTheLogoAndTheFrame(PlateKind kind)
+    {
+        var d = new PlateDesign { Kind = kind, Digits = "", Letters = "" };
+        var t = PlateTemplate.For(kind);
+        using var bmp = SKBitmap.Decode(PlateArt.Build(d).ToPng(1600, false));
+        Assert.Equal((1600, (int)t.Height), (bmp.Width, bmp.Height));
+        foreach (var c in t.Row is { } row ? [row] : new[] { t.DigitsAr, t.DigitsEn, t.LettersAr, t.LettersEn })
+            for (int y = (int)c.Top + 10; y < c.Bottom - 10; y++)
+                for (int x = (int)c.Left + 10; x < c.Right - 10; x++)
+                {
+                    bool corner = Math.Min(x - c.Left, c.Right - x) < 30 && Math.Min(y - c.Top, c.Bottom - y) < 30; // زوايا الخانة المدورة
+                    Assert.True(corner || bmp.GetPixel(x, y) == t.Background, $"{x},{y}");
+                }
+    }
+
+    [Theory]
+    [InlineData(PlateKind.LongEmblemColor, 777, 120, "#01300C")]
+    [InlineData(PlateKind.LongEmblemColor, 777, 240, "#C5780C")]
+    [InlineData(PlateKind.LongEmblem, 777, 120, "#000000")]
+    [InlineData(PlateKind.LongVision, 794, 36, "#328712")]
+    [InlineData(PlateKind.LongAlUla, 690, 180, "#C3A17D")]
+    [InlineData(PlateKind.LongAlUla, 690, 250, "#8E582D")]
+    [InlineData(PlateKind.LongDiriyah, 905, 150, "#D9774B")]
+    [InlineData(PlateKind.LongPublic, 750, 60, "#000C92")]
+    [InlineData(PlateKind.NewExport, 1500, 720, "#000000")]
+    [InlineData(PlateKind.OldExport, 800, 17, "#FFFFFF")]
+    [InlineData(PlateKind.OldExport, 800, 300, "#000000")]
+    public void ColorsMatchTheReferences(PlateKind kind, int x, int y, string color)
+    {
+        using var bmp = SKBitmap.Decode(PlateArt.Build(new PlateDesign { Kind = kind, Digits = "", Letters = "" }).ToPng(1600, false));
+        Assert.Equal(SKColor.Parse(color), bmp.GetPixel(x, y));
+    }
+
+    [Theory, MemberData(nameof(Kinds))]
     public void EveryLetterCombinationStaysInsideItsCellWithoutTouching(PlateKind kind)
     {
         foreach (var a in PlateText.Arabic)
             foreach (var b in PlateText.Arabic)
                 foreach (var c in PlateText.Arabic)
-                    Check(new PlateDesign { Kind = kind, Letters = $"{a}{b}{c}", Digits = "0896" }, kind is PlateKind.OldPrivate or PlateKind.OldPublic ? null : false);
+                    Check(new PlateDesign { Kind = kind, Letters = $"{a}{b}{c}", Digits = "0896" }, PlateTemplate.For(kind).IsOld ? null : false);
     }
 
     [Theory, MemberData(nameof(Kinds))]
@@ -113,14 +155,37 @@ public class ArtTests
     [InlineData(PlateKind.NewPublic, 4, 281, 183)]
     [InlineData(PlateKind.OldPrivate, 3, 378, 0)]
     [InlineData(PlateKind.OldPublic, 3, 378, 0)]
-    public void SizesMatchTheMeasuredRealPlates(PlateKind kind, int digits, double digitHeight, double letterHeight)
+    [InlineData(PlateKind.NewExport, 3, 281, 183)]
+    [InlineData(PlateKind.LongPrivate, 3, 110, 111, 144.2)]
+    [InlineData(PlateKind.LongPublic, 4, 110, 111, 144.2)]
+    [InlineData(PlateKind.LongEmblem, 3, 110, 111, 108.9)]
+    [InlineData(PlateKind.LongEmblem, 2, 110, 111, 138.4)]
+    [InlineData(PlateKind.LongDiriyah, 4, 110, 111, 108.9)]
+    public void SizesMatchTheMeasuredRealPlates(PlateKind kind, int digits, double digitHeight, double letterHeight, double pitch = 0)
     {
         // القياس من الصور بخطأ نحو 3 بكسل من 1600.
         var art = PlateArt.Build(new PlateDesign { Kind = kind, Digits = "1111"[..digits], Letters = "عسد" });
         Assert.False(art.Shrunk);
         Assert.Equal(digitHeight, art.Glyphs[0].Ink.Height, 4.0);
-        Assert.Equal(kind is PlateKind.NewPrivate or PlateKind.NewPublic ? 169.6 : 217, art.Glyphs[1].Ink.MidX - art.Glyphs[0].Ink.MidX, 0.5);
+        Assert.Equal(pitch > 0 ? pitch : art.Template.IsOld ? 217 : 169.6, art.Glyphs[1].Ink.MidX - art.Glyphs[0].Ink.MidX, 0.5);
         if (letterHeight > 0) Assert.Equal(letterHeight, art.Glyphs[2 * digits + 2].Ink.Height, 4.0); // ع
+    }
+
+    [Theory]
+    [InlineData(PlateKind.LongPrivate, 3, 379.8, 1290)]
+    [InlineData(PlateKind.LongPublic, 4, 379.8, 1290)]
+    [InlineData(PlateKind.LongEmblem, 3, 318.6, 1268)]
+    [InlineData(PlateKind.LongEmblem, 2, 374.8, 1268)]
+    [InlineData(PlateKind.LongEmblemColor, 4, 318.6, 1268)]
+    [InlineData(PlateKind.LongVision, 1, 374.8, 1268)]
+    public void WritingOnLongPlatesSitsWhereTheRealOnesHaveIt(PlateKind kind, int digits, double digitsX, double lettersX)
+    {
+        var g = PlateArt.Build(new PlateDesign { Kind = kind, Digits = "1111"[..digits], Letters = "ااا" }).Glyphs;
+        for (int row = 0; row < 2; row++)
+        {
+            Assert.Equal(digitsX, g.Skip(row * digits).Take(digits).Average(b => b.Ink.MidX), 1.0);
+            Assert.Equal(lettersX, g.Skip(2 * digits + row * 3).Take(3).Average(b => b.Ink.MidX), 1.0);
+        }
     }
 
     [Fact]
@@ -135,7 +200,7 @@ public class ArtTests
                 var before = raw[ar ? 0 : 1].Glyph(c)!;
                 var after = (ar ? PlateFont.Arabic : PlateFont.Latin).Glyph(c)!;
                 // متوسط تحرك الحافة أقل من نصف وحدة من ألف.
-                Clipper2Lib.Paths64 a = Regions.From(before, 0.05), b = Regions.From(after, 0.05);
+                Clipper2Lib.Paths64 a = Regions.From(before, 0.05, 0), b = Regions.From(after, 0.05, 0);
                 double length = 0;
                 using var outline = new SKPathMeasure(after);
                 do length += outline.Length; while (outline.NextContour());
@@ -168,7 +233,7 @@ public class SolidTests
             string[] letters = ["ابح", "درس", "صطع", "قكل", "منه", "وىا", "سصق"], digits = ["1234", "5678", "9012", "0", "88", "360", "4569"];
             foreach (var kind in Enum.GetValues<PlateKind>())
                 for (int i = 0; i < letters.Length; i++)
-                    data.Add(kind, digits[i], letters[i], new[] { 60, 120, 200, 310, 400, 80, 250 }[i]);
+                    data.Add(kind, digits[i], letters[i], (PlateTemplate.For(kind).IsLong ? new[] { 60, 120, 300, 520, 400, 200, 250 } : [60, 120, 200, 310, 400, 80, 250])[i]);
             data.Add(PlateKind.NewPublic, "", "", 200);
             return data;
         }
@@ -182,10 +247,11 @@ public class SolidTests
         Assert.True(s.Whole.IsWatertight());
         var (min, max) = s.Whole.Bounds();
         Assert.Equal(width, max.X - min.X, 0.01);
-        Assert.Equal(width / 2, max.Y - min.Y, 0.01);
+        Assert.Equal(width * art.Template.Height / 1600, max.Y - min.Y, 0.01);
         Assert.Equal(0, min.Z, 0.0001);
         Assert.Equal(3.2, max.Z, 0.0001);
         Assert.All(s.Parts, p => Assert.True(p.Mesh.IsWatertight(), p.Name));
+        Assert.Equal(s.Parts.Count, s.Parts.Select(p => p.Name).Distinct().Count()); // كل اسم ملف مستقل
         // مجموع أجزاء الألوان يساوي القطعة الواحدة: لا تداخل ولا فراغ. الفضي فوق الأزرق مباشرة.
         Assert.Equal(1, s.Parts.Sum(p => p.Mesh.Volume()) / s.Whole.Volume(), 0.0005);
 
@@ -243,7 +309,7 @@ public sealed class LibraryTests : IDisposable
             """{"Id":"../../evil","Digits":"12x999","Letters":"تاب","WidthMm":9999,"ArabicFont":"../../x.ttf"}"""u8.ToArray());
         var d = Assert.Single(lib.All());
         Assert.DoesNotContain("/", d.Id);
-        Assert.Equal(("1299", "اب", 400.0, "x.ttf"), (d.Digits, d.Letters, d.WidthMm, d.ArabicFont));
+        Assert.Equal(("1299", "اب", 520.0, "x.ttf"), (d.Digits, d.Letters, d.WidthMm, d.ArabicFont));
         Assert.Null(lib.Font(d.ArabicFont));
     }
 

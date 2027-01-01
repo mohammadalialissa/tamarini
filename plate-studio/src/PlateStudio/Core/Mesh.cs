@@ -5,18 +5,18 @@ using Clipper2Lib;
 
 namespace PlateStudio.Core;
 
-/// <summary>مجسم مغلق بالمليمتر. لكل مثلث رقم لون للمعاينة.</summary>
+/// <summary>مجسم مغلق بالمليمتر.</summary>
 public sealed class Mesh
 {
     public readonly List<Vector3> Vertices = [];
-    public readonly List<(int A, int B, int C, byte Color)> Triangles = [];
+    public readonly List<(int A, int B, int C)> Triangles = [];
     readonly Dictionary<(long, long, int), int> _index = [];
 
     /// <summary>
     /// يبني طبقات فوق بعضها: كل طبقة مساحة ثنائية الأبعاد تمتد من ارتفاع ما تحتها إلى ارتفاعها،
     /// وكل طبقة داخل التي تحتها. السطح الناتج واحد ومغلق بلا وجوه داخلية.
     /// </summary>
-    public static Mesh Stack(double scale, double bottom, IReadOnlyList<(Paths64 Area, double Top, byte Color)> layers)
+    public static Mesh Stack(double scale, double bottom, IReadOnlyList<(Paths64 Area, double Top)> layers)
     {
         var m = new Mesh();
         int V(Point64 p, int level)
@@ -26,7 +26,7 @@ public sealed class Mesh
             m.Vertices.Add(new Vector3((float)(p.X * scale), (float)(p.Y * scale), (float)z));
             return m._index[(p.X, p.Y, level)] = m.Vertices.Count - 1;
         }
-        void Cap(Paths64 area, int level, bool up, byte color)
+        void Cap(Paths64 area, int level, bool up)
         {
             if (area.Count == 0) return;
             if (Clipper.Triangulate(area, out var tris) != TriangulateResult.success)
@@ -34,24 +34,24 @@ public sealed class Mesh
             foreach (var t in tris)
             {
                 int a = V(t[0], level), b = V(t[1], level), c = V(t[2], level);
-                m.Triangles.Add(Clipper.Area(t) > 0 == up ? (a, b, c, color) : (a, c, b, color));
+                m.Triangles.Add(Clipper.Area(t) > 0 == up ? (a, b, c) : (a, c, b));
             }
         }
 
         for (int i = 0; i < layers.Count; i++)
         {
-            var (area, _, color) = layers[i];
-            if (i == 0) Cap(area, 0, false, color);
+            var area = layers[i].Area;
+            if (i == 0) Cap(area, 0, false);
             foreach (var path in area)
                 for (int k = 0; k < path.Count; k++)
                 {
                     var p = path[k];
                     var q = path[(k + 1) % path.Count];
                     int a0 = V(p, i), b0 = V(q, i), a1 = V(p, i + 1), b1 = V(q, i + 1);
-                    m.Triangles.Add((a0, b0, b1, color));
-                    m.Triangles.Add((a0, b1, a1, color));
+                    m.Triangles.Add((a0, b0, b1));
+                    m.Triangles.Add((a0, b1, a1));
                 }
-            Cap(i + 1 < layers.Count ? Regions.Difference(area, layers[i + 1].Area) : area, i + 1, true, color);
+            Cap(i + 1 < layers.Count ? Regions.Difference(area, layers[i + 1].Area) : area, i + 1, true);
         }
         return m;
     }
@@ -60,7 +60,7 @@ public sealed class Mesh
     public bool IsWatertight()
     {
         var edges = new HashSet<(int, int)>();
-        foreach (var (a, b, c, _) in Triangles)
+        foreach (var (a, b, c) in Triangles)
             if (a == b || b == c || c == a || !edges.Add((a, b)) || !edges.Add((b, c)) || !edges.Add((c, a)))
                 return false;
         return Triangles.Count > 0 && edges.All(e => edges.Contains((e.Item2, e.Item1)));
@@ -86,7 +86,7 @@ public sealed class Mesh
             BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(o + 8), v.Z);
             o += 12;
         }
-        foreach (var (a, b, c, _) in Triangles)
+        foreach (var (a, b, c) in Triangles)
         {
             Vector3 p = Vertices[a], q = Vertices[b], r = Vertices[c];
             var n = Vector3.Cross(q - p, r - p);

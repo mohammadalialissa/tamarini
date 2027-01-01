@@ -3,16 +3,16 @@ using SkiaSharp;
 
 namespace PlateStudio.Core;
 
-/// <summary>تحويل مسارات الرسم إلى مضلعات، والعمليات عليها. الوحدة جزء من ألف من بكسل القالب، والمحور Y إلى أعلى.</summary>
+/// <summary>تحويل مسارات الرسم إلى مضلعات، والعمليات عليها. الوحدة جزء من ألف من بكسل القالب، والمحور Y إلى أعلى من height.</summary>
 public static class Regions
 {
     public const double Unit = 1000;
 
-    public static Paths64 From(SKPath path, double tolerance)
+    public static Paths64 From(SKPath path, double tolerance, double height)
     {
         var result = new Paths64();
         var current = new Path64();
-        Point64 P(double x, double y) => new(Math.Round(x * Unit), Math.Round((PlateTemplate.Height - y) * Unit));
+        Point64 P(double x, double y) => new(Math.Round(x * Unit), Math.Round((height - y) * Unit));
         void Flush()
         {
             if (current.Count > 2) result.Add(current);

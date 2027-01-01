@@ -16,7 +16,7 @@ static class Program
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>().UsePlatformDetect()
         .With(new Win32PlatformOptions { RenderingMode = [Win32RenderingMode.Software] }).LogToTrace();
 
-    /// <summary>يصدّر الأنواع الأربعة إلى مجلد دون فتح النافذة، للتأكد من سلامة الملفات على أي جهاز.</summary>
+    /// <summary>يصدّر كل الأنواع إلى مجلد دون فتح النافذة، للتأكد من سلامة الملفات على أي جهاز.</summary>
     static int SelfTest(string folder)
     {
         try
@@ -28,7 +28,7 @@ static class Program
                 var solid = PlateSolid.Build(art, d.WidthMm, d.BaseMm, d.ReliefMm);
                 Library.Write(Path.Combine(folder, kind + ".png"), art.ToPng(d.PngWidth, d.PngTransparent));
                 Library.Write(Path.Combine(folder, kind + ".stl"), solid.Whole.ToStl());
-                foreach (var (name, mesh) in solid.Parts)
+                foreach (var (name, _, mesh) in solid.Parts)
                     Library.Write(Path.Combine(folder, $"{kind}-{name}.stl"), mesh.ToStl());
             }
             Library.Write(Path.Combine(folder, "ok.txt"), "ok"u8.ToArray());

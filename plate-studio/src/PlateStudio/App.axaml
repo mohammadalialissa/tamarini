@@ -108,6 +108,7 @@
 
     <!-- بطاقات نوع اللوحة -->
     <Style Selector="RadioButton.kind">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="Cursor" Value="Hand" />
       <Setter Property="Template">
         <ControlTemplate>
@@ -134,6 +135,12 @@
           </Border>
         </ControlTemplate>
       </Setter>
+    </Style>
+    <Style Selector="RadioButton.tab.half">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="RadioButton.tab.half /template/ ContentPresenter#text">
+      <Setter Property="HorizontalAlignment" Value="Center" />
     </Style>
     <Style Selector="RadioButton.tab:checked /template/ Border#tab">
       <Setter Property="Background" Value="White" />

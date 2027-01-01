@@ -16,15 +16,21 @@ public sealed class PlateView : Control
 
     public PlateArt? Art { get => GetValue(ArtProperty); set => SetValue(ArtProperty, value); }
 
-    static PlateView() => AffectsRender<PlateView>(ArtProperty);
+    static PlateView()
+    {
+        AffectsRender<PlateView>(ArtProperty);
+        AffectsMeasure<PlateView>(ArtProperty); // الطويلة والمربعة تختلفان في النسبة
+    }
 
     // النافذة من اليمين لليسار، والرسم داخلها كان سينعكس لولا هذا.
     public PlateView() => FlowDirection = FlowDirection.LeftToRight;
 
     protected override Size MeasureOverride(Size available)
     {
-        double w = Math.Min(available.Width, available.Height * 2);
-        return double.IsFinite(w) ? new Size(w, w / 2) : new Size(320, 160);
+        double ratio = PlateTemplate.Width / (Art?.Template.Height ?? 800);
+        double w = Math.Min(available.Width, available.Height * ratio);
+        if (!double.IsFinite(w)) w = 320;
+        return new Size(w, w / ratio);
     }
 
     public override void Render(DrawingContext context)
@@ -44,9 +50,9 @@ public sealed class PlateView : Control
             if (context.TryGetFeature<ISkiaSharpApiLeaseFeature>() is not { } feature) return;
             using var lease = feature.Lease();
             var canvas = lease.SkCanvas;
-            float scale = (float)Math.Min(bounds.Width / PlateTemplate.Width, bounds.Height / PlateTemplate.Height);
+            float scale = (float)Math.Min(bounds.Width / PlateTemplate.Width, bounds.Height / art.Template.Height);
             canvas.Save();
-            canvas.Translate((float)(bounds.Width - PlateTemplate.Width * scale) / 2, (float)(bounds.Height - PlateTemplate.Height * scale) / 2);
+            canvas.Translate((float)(bounds.Width - PlateTemplate.Width * scale) / 2, (float)(bounds.Height - art.Template.Height * scale) / 2);
             canvas.Scale(scale);
             art.Draw(canvas);
             canvas.Restore();

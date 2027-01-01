@@ -127,10 +127,29 @@ public class WindowTests
         Click(keys[5]);
         Click(keys[0]);
         Assert.Equal("سا", Get<TextBox>(w, "LettersAr").Text);
-        var kinds = Get<Grid>(w, "Kinds").Children.OfType<RadioButton>().ToList();
+        List<RadioButton> Cards(string name) => Get<UniformGrid>(w, name).Children.OfType<RadioButton>().ToList();
+        var kinds = Cards("SquareKinds").Concat(Cards("LongKinds")).ToList();
+        Assert.Equal(13, kinds.Count);
         kinds[3].IsChecked = true;
         Dispatcher.UIThread.RunJobs();
         Assert.True(Get<PlateView>(w, "Flat").Art!.Template.IsOld);
         Assert.Single(kinds, k => k.IsChecked == true);
+
+        // تبويب «طويلة» يعرض بطاقاتها دون تغيير اللوحة، واختيار بطاقة يغيّر المقاسات معها.
+        Assert.False(Get<UniformGrid>(w, "LongKinds").IsVisible);
+        Get<RadioButton>(w, "LongTab").IsChecked = true;
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(Get<UniformGrid>(w, "LongKinds").IsVisible);
+        Assert.False(Get<UniformGrid>(w, "SquareKinds").IsVisible);
+        Assert.False(Get<PlateView>(w, "Flat").Art!.Template.IsLong);
+        kinds[6].IsChecked = true;
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(Get<PlateView>(w, "Flat").Art!.Template.IsLong);
+        Assert.Contains("200 × 42.3", Get<TextBlock>(w, "SolidInfo").Text);
+        Assert.Contains("3200 × 676", (string)Get<ComboBox>(w, "PngWidth").SelectedItem!);
+        Assert.Single(kinds, k => k.IsChecked == true);
+        Click(Get<Button>(w, "NewDesign"));
+        Click((Button)Get<StackPanel>(w, "AskButtons").Children[1]); // متابعة بدون حفظ
+        Assert.True(Get<UniformGrid>(w, "SquareKinds").IsVisible);
     }
 }

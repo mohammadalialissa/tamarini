@@ -2,7 +2,12 @@ using System.Text.Json.Serialization;
 
 namespace PlateStudio.Core;
 
-public enum PlateKind { NewPrivate, OldPrivate, NewPublic, OldPublic }
+/// <summary>الاسم هو ما يُحفظ في ملفات التصاميم، فلا يُغيَّر.</summary>
+public enum PlateKind
+{
+    NewPrivate, OldPrivate, NewPublic, OldPublic, NewExport, OldExport,
+    LongPrivate, LongPublic, LongEmblem, LongEmblemColor, LongVision, LongAlUla, LongDiriyah,
+}
 
 /// <summary>كل ما يلزم لإعادة فتح التصميم كما كان.</summary>
 public sealed record PlateDesign
@@ -28,6 +33,7 @@ public sealed record PlateDesign
     public int PngWidth { get; init; } = 3200;
     public bool PngTransparent { get; init; } = true;
 
+    public const double MinWidthMm = 60, MaxWidthMm = 520;
     public double WidthMm { get; init; } = 200;
     public double BaseMm { get; init; } = 2;
     public double ReliefMm { get; init; } = 1.2;
@@ -48,7 +54,7 @@ public sealed record PlateDesign
         ArabicFont = FileName(ArabicFont),
         LatinFont = FileName(LatinFont),
         PngWidth = Math.Clamp(PngWidth, 800, 9600),
-        WidthMm = Range(WidthMm, 60, 400, 200),
+        WidthMm = Range(WidthMm, MinWidthMm, MaxWidthMm, 200),
         BaseMm = Range(BaseMm, 0.8, 10, 2),
         ReliefMm = Range(ReliefMm, 1, 5, 1.2),
     };

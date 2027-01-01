@@ -17,13 +17,9 @@ public sealed record SavedItem(PlateDesign Design, PlateArt Art)
 
 public sealed partial class MainWindow : Window
 {
-    static readonly (PlateKind Kind, string Label)[] KindNames =
-    [
-        (PlateKind.NewPrivate, "خصوصي جديد"), (PlateKind.OldPrivate, "خصوصي قديم"),
-        (PlateKind.NewPublic, "عمومي جديد"), (PlateKind.OldPublic, "عمومي قديم"),
-    ];
     static readonly int[] PngWidths = [1600, 3200, 6400, 9600];
-    static readonly (string Label, decimal Width)[] SizePresets = [("ميدالية 80", 80), ("مكتب 200", 200), ("كامل 310", 310)];
+    static readonly (string Label, int Width)[] SquareSizes = [("ميدالية 80", 80), ("مكتب 200", 200), ("كامل 310", 310)];
+    static readonly (string Label, int Width)[] LongSizes = [("ميدالية 120", 120), ("مكتب 300", 300), ("كامل 520", 520)];
 
     readonly Library _library;
     readonly Dictionary<PlateKind, (RadioButton Button, PlateView View)> _kinds = [];
@@ -32,6 +28,7 @@ public sealed partial class MainWindow : Window
     PlateDesign? _savedAs;
     PlateArt _art = null!;
     PlateFont? _arabic, _latin;
+    PlateKind? _shownKind;
     string _notice = "";
     bool _syncing;
     int _solidRun;
@@ -57,24 +54,21 @@ public sealed partial class MainWindow : Window
 
     void BuildLists()
     {
-        for (int i = 0; i < KindNames.Length; i++)
+        foreach (var (kind, _, label, isLong) in PlateTemplate.Kinds)
         {
-            var (kind, label) = KindNames[i];
-            var view = new PlateView { Height = 68, HorizontalAlignment = HorizontalAlignment.Center };
+            var view = new PlateView { Height = isLong ? 28 : 40, HorizontalAlignment = HorizontalAlignment.Center };
             var button = new RadioButton
             {
-                GroupName = "kind",
+                GroupName = "kind", Margin = new Thickness(4),
                 Content = new StackPanel
                 {
                     Spacing = 4,
-                    Children = { view, new TextBlock { Text = label, FontSize = 13, HorizontalAlignment = HorizontalAlignment.Center } },
+                    Children = { view, new TextBlock { Text = label, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center } },
                 },
             };
             button.Classes.Add("kind");
             button.IsCheckedChanged += (_, _) => { if (button.IsChecked == true) Change(d => d with { Kind = kind }); };
-            Grid.SetColumn(button, i % 2 * 2);
-            Grid.SetRow(button, i / 2 * 2);
-            Kinds.Children.Add(button);
+            (isLong ? LongKinds : SquareKinds).Children.Add(button);
             _kinds[kind] = (button, view);
         }
 
@@ -105,14 +99,34 @@ public sealed partial class MainWindow : Window
         }
         Key(new TextBlock { Text = "مسح", FontSize = 13 }, () => Change(d => d with { Letters = d.Letters.Length > 0 ? d.Letters[..^1] : "" }), "مسح آخر حرف");
 
-        PngWidth.ItemsSource = PngWidths.Select(w => $"{Ltr($"{w} × {w / 2}")} بكسل").ToList();
-        foreach (var (label, width) in SizePresets)
+        for (int i = 0; i < SquareSizes.Length; i++)
         {
-            var b = new Button { Content = label, Margin = new Thickness(3, 0), HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(2, 5) };
+            int at = i;
+            var b = new Button { Margin = new Thickness(3, 0), HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(2, 5) };
             b.Classes.Add("small");
-            b.Click += (_, _) => WidthMm.Value = width;
+            b.Click += (_, _) => WidthMm.Value = Presets[at].Width;
             Sizes.Children.Add(b);
         }
+    }
+
+    (string Label, int Width)[] Presets => _art.Template.IsLong ? LongSizes : SquareSizes;
+
+    /// <summary>ما يتبع شكل اللوحة: البطاقات الظاهرة ودقة الصورة والمقاسات الجاهزة.</summary>
+    void ShowShape()
+    {
+        bool isLong = _art.Template.IsLong;
+        (SquareTab.IsChecked, LongTab.IsChecked) = (!isLong, isLong);
+        PngWidth.ItemsSource = PngWidths.Select(w => $"{Ltr($"{w} × {_art.Template.HeightFor(w)}")} بكسل").ToList();
+        for (int i = 0; i < Presets.Length; i++) ((Button)Sizes.Children[i]).Content = Presets[i].Label;
+    }
+
+    void ShowCards()
+    {
+        bool isLong = LongTab.IsChecked == true;
+        (SquareKinds.IsVisible, LongKinds.IsVisible) = (!isLong, isLong);
+        foreach (var (kind, _, _, itsLong) in PlateTemplate.Kinds)
+            if (itsLong == isLong)
+                _kinds[kind].View.Art = kind == _design.Kind ? _art : PlateArt.Build(_design with { Kind = kind }, _arabic, _latin);
     }
 
     /// <summary>خانات اللوحة الأربع: ما تعرضه كل واحدة، وما تغيّره إذا كُتب فيها.</summary>
@@ -126,6 +140,7 @@ public sealed partial class MainWindow : Window
 
     void Wire()
     {
+        LongTab.IsCheckedChanged += (_, _) => { if (!_syncing) ShowCards(); };
         foreach (var cell in Cells)
         {
             cell.Box.TextChanged += (_, _) =>
@@ -222,11 +237,10 @@ public sealed partial class MainWindow : Window
         _syncing = true;
         _art = PlateArt.Build(_design, _arabic, _latin);
         Flat.Art = _art;
-        foreach (var (kind, (button, view)) in _kinds)
-        {
-            button.IsChecked = kind == _design.Kind;
-            view.Art = kind == _design.Kind ? _art : PlateArt.Build(_design with { Kind = kind }, _arabic, _latin);
-        }
+        if (_shownKind != _design.Kind) ShowShape();
+        _shownKind = _design.Kind;
+        foreach (var (kind, (button, _)) in _kinds) button.IsChecked = kind == _design.Kind;
+        ShowCards();
 
         foreach (var (box, show, _) in Cells)
         {
@@ -260,10 +274,17 @@ public sealed partial class MainWindow : Window
         SplitColors.IsChecked = _design.SplitColors;
         SaveCopy.IsEnabled = _savedAs is not null;
 
-        SolidInfo.Text = $"المقاس النهائي {Ltr($"{_design.WidthMm:0.#} × {_design.WidthMm / 2:0.#}")} مم، والسماكة {_design.BaseMm + _design.ReliefMm:0.##} مم.";
+        SolidInfo.Text = $"المقاس {Ltr($"{_design.WidthMm:0.#} × {_design.WidthMm * _art.Template.Height / PlateTemplate.Width:0.#}")} مم، والسماكة {_design.BaseMm + _design.ReliefMm:0.##} مم.";
         // أدق خطوط الشعار وكلمة «السعودية» الصغيرة نحو 3 بكسل من 1600، وفوهة الطابعة المعتادة 0.4 مم.
-        SolidWarning.Text = _design.WidthMm > 256 ? "تأكد أن سرير الطابعة يتسع لهذا العرض. كثير من الطابعات حدّها 220 أو 256 مم."
-            : !_art.Template.IsOld && _design.WidthMm < 150 ? "بهذا العرض قد لا تظهر تفاصيل الشعار الدقيقة بفوهة 0.4 مم. استخدم فوهة 0.2 مم أو عرضًا أكبر." : "";
+        // وفي الطويلة الشعار الجانبي نصف ذلك، وخطوط رسمة مدائن صالح والدرعية نحو بكسل ونصف.
+        bool drawing = _art.Template is { Logo.Count: > 0, LogoRaised: false };
+        int fine = _art.Template.IsOld ? 0 : drawing ? 440 : _art.Template.IsLong ? 300 : 150;
+        // الأسطر مقسومة يدويًا، لأن اللف التلقائي يخطئ في عرض السطر العربي الذي ينتهي برقم.
+        SolidWarning.Text = string.Join("\n", new[]
+        {
+            _design.WidthMm > 256 ? "تأكد أن سرير الطابعة يتسع لهذا العرض.\nكثير من الطابعات حدّها 220 أو 256 مم." : "",
+            _design.WidthMm < fine ? "بهذا العرض قد لا تظهر التفاصيل الدقيقة.\nاستخدم فوهة 0.2 مم أو عرضًا أكبر." : "",
+        }.Where(s => s != ""));
         SolidWarning.IsVisible = SolidWarning.Text != "";
         _syncing = false;
 
@@ -283,7 +304,7 @@ public sealed partial class MainWindow : Window
         if (_notice != "") lines.Add(_notice);
         if (_art.Missing != "") lines.Add($"الخط المختار لا يحتوي: {string.Join(" ", _art.Missing.ToCharArray())}، فأُخذت من الخط المرفق.");
         if (_art.Shrunk) lines.Add("صُغّرت الكتابة حتى لا تخرج من الخانة.");
-        if (_art.Template.IsOld && _design.Digits.Length > 3) lines.Add("اللوحات القديمة ثلاثة أرقام فقط.");
+        if (_design.Kind is PlateKind.OldPrivate or PlateKind.OldPublic && _design.Digits.Length > 3) lines.Add("اللوحات القديمة ثلاثة أرقام فقط.");
         if (_notice == "" && Solid.IsVisible) lines.Add("اسحب لتدوير المجسم، وحرّك العجلة للتقريب.");
         Message.Text = string.Join("\n", lines);
     }
@@ -486,7 +507,7 @@ public sealed partial class MainWindow : Window
             // نافذة الحفظ لا تنبّه إلا عن الاسم المكتوب، فلا نستبدل ملفات ألوان موجودة.
             string start = Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path)), stem = start;
             for (int i = 2; solid.Parts.Any(p => File.Exists($"{stem}-{p.Name}.stl")); i++) stem = $"{start}-{i}";
-            foreach (var (name, mesh) in solid.Parts) Library.Write($"{stem}-{name}.stl", mesh.ToStl());
+            foreach (var (name, _, mesh) in solid.Parts) Library.Write($"{stem}-{name}.stl", mesh.ToStl());
             return $"{stem}-({string.Join(", ", solid.Parts.Select(p => p.Name))}).stl";
         });
     }
