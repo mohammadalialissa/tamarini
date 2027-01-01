@@ -1,0 +1,157 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:p="using:PlateStudio" x:Class="PlateStudio.MainWindow"
+        Title="مصمم اللوحات السعودية" Icon="/Assets/icon.ico" FlowDirection="RightToLeft"
+        Width="1360" Height="850" MinWidth="1040" MinHeight="560" WindowStartupLocation="CenterScreen"
+        Background="{StaticResource Bench}">
+  <Panel>
+    <Grid ColumnDefinitions="364,*,292">
+
+      <!-- بيانات اللوحة -->
+      <Border Background="White" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0">
+        <ScrollViewer Padding="20,18">
+          <StackPanel Spacing="10">
+            <TextBlock Classes="h" Text="نوع اللوحة" />
+            <Grid Name="Kinds" ColumnDefinitions="*,10,*" RowDefinitions="Auto,10,Auto" />
+
+            <TextBlock Classes="h" Text="الأرقام والحروف" Margin="0,10,0,0" />
+            <!-- من اليسار: الأرقام ثم الحروف، والعربي فوق الإنجليزي كما على اللوحة -->
+            <Border Background="{StaticResource Ink}" CornerRadius="9" Padding="4" FlowDirection="LeftToRight">
+              <Grid ColumnDefinitions="3*,4,2.2*" RowDefinitions="Auto,4,Auto">
+                <TextBox Name="DigitsAr" Classes="cell" FontFamily="{StaticResource PlateArabic}" AutomationProperties.Name="الأرقام بالعربي" />
+                <TextBox Name="LettersAr" Classes="cell" Grid.Column="2" FlowDirection="RightToLeft" FontFamily="{StaticResource PlateArabic}" AutomationProperties.Name="الحروف بالعربي" />
+                <TextBox Name="DigitsEn" Classes="cell" Grid.Row="2" FontFamily="{StaticResource PlateLatin}" AutomationProperties.Name="الأرقام بالإنجليزي" />
+                <TextBox Name="LettersEn" Classes="cell" Grid.Row="2" Grid.Column="2" FontFamily="{StaticResource PlateLatin}" AutomationProperties.Name="الحروف بالإنجليزي" />
+              </Grid>
+            </Border>
+            <TextBlock Classes="note" Text="اكتب في أي خانة، عربي أو إنجليزي، والبقية تتعبأ وحدها." />
+            <UniformGrid Name="Keys" Columns="6" Margin="-2,0" FlowDirection="RightToLeft" />
+
+            <Expander Name="Fine" Header="ضبط المقاسات والخطوط" HorizontalAlignment="Stretch" Margin="0,10,0,0">
+              <StackPanel Spacing="4">
+                <DockPanel><TextBlock Name="DigitScaleText" DockPanel.Dock="Right" Classes="note" /><TextBlock Text="حجم الأرقام" /></DockPanel>
+                <Slider Name="DigitScale" Minimum="0.6" Maximum="1.3" SmallChange="0.01" LargeChange="0.05" />
+                <DockPanel><TextBlock Name="LetterScaleText" DockPanel.Dock="Right" Classes="note" /><TextBlock Text="حجم الحروف" /></DockPanel>
+                <Slider Name="LetterScale" Minimum="0.6" Maximum="1.3" SmallChange="0.01" LargeChange="0.05" />
+                <DockPanel><TextBlock Name="SpacingText" DockPanel.Dock="Right" Classes="note" /><TextBlock Text="المسافة بينها" /></DockPanel>
+                <Slider Name="Spacing" Minimum="0.7" Maximum="1.3" SmallChange="0.01" LargeChange="0.05" />
+                <DockPanel><TextBlock Name="OffsetYText" DockPanel.Dock="Right" Classes="note" /><TextBlock Text="رفع وخفض" /></DockPanel>
+                <Slider Name="OffsetY" Minimum="-40" Maximum="40" SmallChange="1" LargeChange="5" />
+                <CheckBox Name="LettersFirst" Content="الحروف يسار والأرقام يمين (اللوحات القديمة)" />
+                <Button Name="ResetFine" Classes="small" Content="رجوع للمقاسات الأصلية" HorizontalAlignment="Right" />
+
+                <Separator Margin="0,10" />
+                <TextBlock Text="خط الأرقام والحروف العربية" />
+                <TextBlock Name="ArabicFontName" Classes="note" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button Name="PickArabicFont" Classes="small" Content="اختيار خط" />
+                  <Button Name="ResetArabicFont" Classes="small" Content="رجوع للخط المرفق" />
+                </StackPanel>
+                <TextBlock Text="خط الأرقام والحروف الإنجليزية" Margin="0,10,0,0" />
+                <TextBlock Name="LatinFontName" Classes="note" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button Name="PickLatinFont" Classes="small" Content="اختيار خط" />
+                  <Button Name="ResetLatinFont" Classes="small" Content="رجوع للخط المرفق" />
+                </StackPanel>
+              </StackPanel>
+            </Expander>
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+
+      <!-- المعاينة والتصاميم المحفوظة -->
+      <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto,Auto" Margin="24,16,24,14">
+        <Border HorizontalAlignment="Center" Background="#CBD1D9" CornerRadius="8" Padding="3">
+          <StackPanel Orientation="Horizontal">
+            <RadioButton Name="FlatTab" Classes="tab" GroupName="view" Content="اللوحة" IsChecked="True" />
+            <RadioButton Name="SolidTab" Classes="tab" GroupName="view" Content="المجسم" />
+          </StackPanel>
+        </Border>
+        <Panel Grid.Row="1" Margin="0,16">
+          <p:PlateView Name="Flat" HorizontalAlignment="Center" VerticalAlignment="Center" />
+          <p:SolidView Name="Solid" IsVisible="False" />
+          <Button Name="ResetView" Classes="small" Content="إرجاع الزاوية" IsVisible="False" HorizontalAlignment="Right" VerticalAlignment="Bottom" />
+        </Panel>
+        <TextBlock Name="Message" Grid.Row="2" Classes="note" MinHeight="22" HorizontalAlignment="Center" TextAlignment="Center" />
+        <StackPanel Grid.Row="3" Spacing="8" Margin="0,10,0,0">
+          <Grid ColumnDefinitions="*,8,Auto,8,Auto,8,Auto">
+            <TextBox Name="DesignName" Watermark="اسم التصميم" VerticalContentAlignment="Center" />
+            <Button Name="SaveDesign" Grid.Column="2" Content="حفظ" ToolTip.Tip="Ctrl+S" />
+            <Button Name="SaveCopy" Grid.Column="4" Content="حفظ كنسخة" />
+            <Button Name="NewDesign" Grid.Column="6" Content="جديد" ToolTip.Tip="Ctrl+N" />
+          </Grid>
+          <ListBox Name="Saved" Background="Transparent" Height="138" Padding="0" Margin="-4,0"
+                   ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+            <ListBox.ItemsPanel>
+              <ItemsPanelTemplate><VirtualizingStackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.Styles>
+              <Style Selector="ListBoxItem">
+                <Setter Property="Padding" Value="8" /><Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Margin" Value="4,0" /><Setter Property="Background" Value="#F4F6F8" />
+                <Setter Property="Width" Value="176" /><Setter Property="Cursor" Value="Hand" />
+              </Style>
+              <Style Selector="ListBoxItem:selected /template/ ContentPresenter">
+                <Setter Property="Background" Value="#CFD4F3" />
+                <Setter Property="Foreground" Value="{StaticResource Ink}" />
+              </Style>
+            </ListBox.Styles>
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="p:SavedItem">
+                <StackPanel Spacing="6">
+                  <p:PlateView Art="{Binding Art}" Height="76" />
+                  <DockPanel>
+                    <Button DockPanel.Dock="Right" Classes="small" Padding="8,2" Content="حذف" Click="OnDelete" Tag="{Binding}" />
+                    <TextBlock Text="{Binding Title}" FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                  </DockPanel>
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <TextBlock Name="SavedEmpty" Classes="note" Text="لا توجد تصاميم محفوظة. احفظ تصميمك ليظهر هنا وترجع له متى شئت." />
+        </StackPanel>
+      </Grid>
+
+      <!-- التصدير -->
+      <Border Grid.Column="2" Background="White" BorderBrush="{StaticResource Line}" BorderThickness="1,0,0,0">
+        <ScrollViewer Padding="20,18">
+          <StackPanel Spacing="10">
+            <TextBlock Classes="h" Text="صورة PNG" />
+            <TextBlock Text="الدقة" />
+            <ComboBox Name="PngWidth" HorizontalAlignment="Stretch" />
+            <TextBlock Text="الخلفية حول اللوحة" />
+            <StackPanel Orientation="Horizontal" Spacing="18">
+              <RadioButton Name="PngTransparent" GroupName="bg" Content="شفافة" />
+              <RadioButton Name="PngWhite" GroupName="bg" Content="بيضاء" />
+            </StackPanel>
+            <Button Name="ExportPng" Classes="primary" Content="تصدير PNG" />
+
+            <Separator Margin="0,12" />
+            <TextBlock Classes="h" Text="مجسم STL للطباعة ثلاثية الأبعاد" TextWrapping="Wrap" />
+            <TextBlock Text="عرض اللوحة (مم)" />
+            <NumericUpDown Name="WidthMm" Minimum="60" Maximum="400" Increment="10" FormatString="0.#" />
+            <UniformGrid Name="Sizes" Columns="3" Margin="-3,0" />
+            <Grid ColumnDefinitions="*,12,*" RowDefinitions="Auto,6,Auto">
+              <TextBlock Text="سماكة القاعدة" /><TextBlock Text="بروز الكتابة" Grid.Column="2" />
+              <NumericUpDown Name="BaseMm" Grid.Row="2" Minimum="0.8" Maximum="10" Increment="0.2" FormatString="0.0#" MinWidth="0" />
+              <NumericUpDown Name="ReliefMm" Grid.Row="2" Grid.Column="2" Minimum="1" Maximum="5" Increment="0.2" FormatString="0.0#" MinWidth="0" />
+            </Grid>
+            <CheckBox Name="SplitColors" Content="ملف منفصل لكل لون" ToolTip.Tip="للطابعات متعددة الألوان: افتح الملفات معًا في برنامج التقطيع كقطعة واحدة" />
+            <TextBlock Name="SolidInfo" Classes="note" />
+            <TextBlock Name="SolidWarning" Classes="note warn" IsVisible="False" />
+            <Button Name="ExportStl" Classes="primary" Content="تصدير STL" />
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+    </Grid>
+
+    <!-- سؤال قبل فقدان شيء -->
+    <Border Name="Ask" IsVisible="False" Background="#66101218">
+      <Border Background="White" CornerRadius="12" Padding="26,22" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460">
+        <StackPanel Spacing="18">
+          <TextBlock Name="AskText" TextWrapping="Wrap" FontSize="16" LineHeight="26" />
+          <StackPanel Name="AskButtons" Orientation="Horizontal" Spacing="10" />
+        </StackPanel>
+      </Border>
+    </Border>
+  </Panel>
+</Window>
